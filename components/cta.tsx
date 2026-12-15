@@ -1,34 +1,53 @@
+"use client"
+
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
-import { Scan, Leaf } from "lucide-react"
+import { useSessionEmail } from "@/hooks/use-session"
 
 export function CTA() {
+  const email = useSessionEmail()
+
   return (
-    <section className="py-24 bg-gradient-to-r from-blue-600 to-green-600">
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
-        <h2 className="text-3xl sm:text-4xl font-bold text-white mb-6">
-          Ready to revolutionize your shopping?
+    <section className="bg-gradient-to-r from-blue-600 to-green-600 py-20">
+      <div className="mx-auto max-w-3xl px-4 text-center sm:px-6 lg:px-8">
+        <h2 className="text-3xl font-bold text-white sm:text-4xl">
+          {email ? "Start your next scan" : "Ready to try it?"}
         </h2>
-        <p className="text-xl text-blue-100 mb-8 max-w-2xl mx-auto">
-          Join the future of retail with social proof and sustainable shopping
+        <p className="mx-auto mt-4 max-w-xl text-lg text-blue-50">
+          {email
+            ? "Look up a product by barcode, or ask the assistant a question."
+            : "Make an account, then scan your first product."}
         </p>
-        <div className="flex flex-col sm:flex-row items-center justify-center space-y-4 sm:space-y-0 sm:space-x-4">
-          <Link href="/scanner">
-            <Button size="lg" className="bg-white text-blue-600 hover:bg-gray-100 px-8 py-3 text-lg font-medium">
-              <Scan className="w-5 h-5 mr-2" />
-              Start Scanning
-            </Button>
-          </Link>
-          <Link href="/sustainability">
-            <Button
-              size="lg"
-              variant="outline"
-              className="border-white text-green-600 hover:bg-white hover:text-green-600 px-8 py-3 text-lg font-medium"
-            >
-              <Leaf className="w-5 h-5 mr-2" />
-              Go Green
-            </Button>
-          </Link>
+        <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
+          {email ? (
+            <>
+              <Button asChild size="lg" className="w-full bg-white text-blue-700 hover:bg-gray-100 sm:w-auto">
+                <Link href="/scanner">Open the scanner</Link>
+              </Button>
+              <Button
+                asChild
+                size="lg"
+                variant="outline"
+                className="w-full border-white bg-transparent text-white hover:bg-white hover:text-blue-700 sm:w-auto"
+              >
+                <Link href="/assistant">Ask the assistant</Link>
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button asChild size="lg" className="w-full bg-white text-blue-700 hover:bg-gray-100 sm:w-auto">
+                <Link href="/auth?mode=signup">Create a free account</Link>
+              </Button>
+              <Button
+                asChild
+                size="lg"
+                variant="outline"
+                className="w-full border-white bg-transparent text-white hover:bg-white hover:text-blue-700 sm:w-auto"
+              >
+                <Link href="/auth">Sign in</Link>
+              </Button>
+            </>
+          )}
         </div>
       </div>
     </section>

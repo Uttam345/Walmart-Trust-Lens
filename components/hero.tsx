@@ -1,53 +1,66 @@
+"use client"
+
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
-import { Scan, Leaf, Users } from "lucide-react"
+import { Scan, MessageCircle } from "lucide-react"
+import { useSessionEmail } from "@/hooks/use-session"
 
 export function Hero() {
+  const email = useSessionEmail()
+
   return (
-    <section className="relative py-24 sm:py-32 overflow-hidden">
+    <section className="relative overflow-hidden py-20 sm:py-28">
       <div className="absolute inset-0 bg-gradient-to-br from-blue-50 via-white to-green-50" />
-      <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="text-center max-w-4xl mx-auto">
-          <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold text-gray-900 leading-tight mb-6">
-            Shop smarter with <span className="text-blue-600">social trust</span> and{" "}
-            <span className="text-green-600">sustainability</span>
-          </h1>
+      <div className="relative mx-auto max-w-4xl px-4 text-center sm:px-6 lg:px-8">
+        <p className="mb-4 inline-block rounded-full bg-white px-3 py-1 text-xs font-medium text-blue-700 shadow-sm">
+          A shopping tool by Walmart
+        </p>
 
-          <p className="text-xl text-gray-600 leading-relaxed mb-12 max-w-3xl mx-auto">
-            Scan products for instant social validation, earn green points for sustainable choices, 
-            and make confident purchasing decisions with AI-powered insights.
-          </p>
+        <h1 className="text-4xl font-bold leading-tight text-gray-900 sm:text-5xl lg:text-6xl">
+          Know before you buy
+        </h1>
 
-          <div className="flex flex-col sm:flex-row items-center justify-center space-y-4 sm:space-y-0 sm:space-x-4 mb-16">
-            <Link href="/scanner">
-              <Button size="lg" className="bg-blue-600 hover:bg-blue-700 text-white px-8 py-3 text-lg font-medium">
-                <Scan className="w-5 h-5 mr-2" />
-                Start Scanning
+        <p className="mx-auto mt-6 max-w-2xl text-lg leading-relaxed text-gray-600 sm:text-xl">
+          Scan a barcode to see the product name, brand and price. Ask the assistant a question.
+          Get one simple tip about what you buy.
+        </p>
+
+        <div className="mt-10 flex flex-col items-center justify-center gap-3 sm:flex-row">
+          {email ? (
+            <>
+              <Button asChild size="lg" className="w-full bg-blue-600 text-white hover:bg-blue-700 sm:w-auto">
+                <Link href="/scanner">
+                  <Scan className="mr-2 h-5 w-5" />
+                  Open the scanner
+                </Link>
               </Button>
-            </Link>
-            <Link href="/sustainability">
-              <Button size="lg" className="bg-green-600 hover:bg-green-700 text-white px-8 py-3 text-lg font-medium">
-                <Leaf className="w-5 h-5 mr-2" />
-                Go Green
+              <Button asChild size="lg" variant="outline" className="w-full sm:w-auto">
+                <Link href="/assistant">
+                  <MessageCircle className="mr-2 h-5 w-5" />
+                  Ask the assistant
+                </Link>
               </Button>
-            </Link>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-8 max-w-2xl mx-auto">
-            <div className="text-center">
-              <div className="text-2xl font-bold text-blue-600 mb-1">10K+</div>
-              <div className="text-sm text-gray-600">Products Scanned</div>
-            </div>
-            <div className="text-center">
-              <div className="text-2xl font-bold text-green-600 mb-1">2.5 kT</div>
-              <div className="text-sm text-gray-600">CO₂ Saved</div>
-            </div>
-            <div className="text-center">
-              <div className="text-2xl font-bold text-purple-600 mb-1">500+</div>
-              <div className="text-sm text-gray-600">Active Users</div>
-            </div>
-          </div>
+            </>
+          ) : (
+            <>
+              <Button asChild size="lg" className="w-full bg-blue-600 text-white hover:bg-blue-700 sm:w-auto">
+                <Link href="/auth?mode=signup">
+                  <Scan className="mr-2 h-5 w-5" />
+                  Create a free account
+                </Link>
+              </Button>
+              <Button asChild size="lg" variant="outline" className="w-full sm:w-auto">
+                <Link href="/auth">Sign in</Link>
+              </Button>
+            </>
+          )}
         </div>
+
+        <p className="mt-4 text-sm text-gray-500">
+          {email
+            ? "Your scans and history are saved to your account."
+            : "Free. No card. Sign in takes about 20 seconds."}
+        </p>
       </div>
     </section>
   )

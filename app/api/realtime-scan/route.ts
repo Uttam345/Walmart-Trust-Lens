@@ -1,12 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getRealtimeVisionModel, getVisionModel, base64ToGenerativePart, validateGeminiEnvironment } from '@/lib/gemini'
+import { analyzeImage, isGeminiConfigured, VISION_MODEL } from '@/lib/gemini'
+import { clientIp, rateLimit } from '@/lib/rate-limit'
+import { currentUser } from '@/lib/auth'
 
-// Validate environment variables
-try {
-  validateGeminiEnvironment()
-} catch (error) {
-  console.error('Environment validation failed:', error)
-}
+/** About 4 MB of JPEG once decoded. A camera frame is far smaller. */
+const MAX_IMAGE_CHARS = 6_000_000
 
 interface QuickScanResult {
   detected: boolean
@@ -32,42 +30,20 @@ interface RealTimeEcoResult {
   actionRequired?: 'immediate' | 'plan' | 'research' | 'none'
 }
 
-// Enhanced rate limiting
-const requestTimestamps = new Map<string, number[]>()
-const rateLimitCache = new Map<string, { result: any; timestamp: number }>()
-const CACHE_DURATION = 10000 // 10 seconds cache for rate limiting
-const MAX_REQUESTS_PER_MINUTE = 15 // Conservative limit
-const RATE_LIMIT_WINDOW = 60000 // 1 minute
-
-// Rate limiting function
-function checkRateLimit(clientId: string): { allowed: boolean; waitTime?: number } {
-  const now = Date.now()
-  const timestamps = requestTimestamps.get(clientId) || []
-  
-  // Clean old timestamps
-  const recentTimestamps = timestamps.filter(ts => now - ts < RATE_LIMIT_WINDOW)
-  
-  if (recentTimestamps.length >= MAX_REQUESTS_PER_MINUTE) {
-    const oldestRequest = Math.min(...recentTimestamps)
-    const waitTime = RATE_LIMIT_WINDOW - (now - oldestRequest)
-    return { allowed: false, waitTime }
-  }
-  
-  // Add current timestamp
-  recentTimestamps.push(now)
-  requestTimestamps.set(clientId, recentTimestamps)
-  
-  return { allowed: true }
-}
-
 export async function POST(request: NextRequest) {
+  // Only a signed-in user may spend the AI keys.
+  const user = await currentUser()
+  if (!user) {
+    return NextResponse.json({ success: false, error: 'Sign in to use the scanner' }, { status: 401 })
+  }
+
   try {
     // Check if API key is configured
-    if (!process.env.GEMINI_API_KEY) {
-      return NextResponse.json({
-        success: false,
-        error: 'API key not configured'
-      }, { status: 500 })
+    if (!isGeminiConfigured()) {
+      return NextResponse.json(
+        { success: false, error: 'GEMINI_API_KEY is not configured' },
+        { status: 503 }
+      )
     }
 
     const body = await request.json()
@@ -80,53 +56,29 @@ export async function POST(request: NextRequest) {
       }, { status: 400 })
     }
 
-    // Extract base64 data and create a simple client ID
+    if (typeof imageData !== 'string' || imageData.length > MAX_IMAGE_CHARS) {
+      return NextResponse.json(
+        { success: false, error: 'Image is too large. Send a smaller photo.' },
+        { status: 413 },
+      )
+    }
+
+    // The camera sends several frames, so the limit is higher than for chat.
+    const limit = rateLimit(`scan:${user.id}:${clientIp(request)}`, { max: 30, windowMs: 60_000 })
+    if (!limit.ok) {
+      return NextResponse.json(
+        { success: false, error: 'Too many scans. Wait a minute and try again.' },
+        { status: 429, headers: { 'Retry-After': String(limit.retryAfterSeconds) } },
+      )
+    }
+
     const base64Data = imageData.includes(',') ? imageData.split(',')[1] : imageData
-    const clientId = request.headers.get('x-forwarded-for') || 
-                    request.headers.get('x-real-ip') || 
-                    'default-client'
-    
-    // Check rate limit
-    const rateLimitCheck = checkRateLimit(clientId)
-    if (!rateLimitCheck.allowed) {
-      return NextResponse.json({
-        success: false,
-        error: `Rate limit exceeded. Please wait ${Math.ceil(rateLimitCheck.waitTime! / 1000)} seconds.`,
-        waitTime: rateLimitCheck.waitTime
-      }, { status: 429 })
-    }
-    
-    // Enhanced caching with image hash
-    const imageHash = base64Data.substring(0, 50) + mode // Simple hash
-    const cached = rateLimitCache.get(imageHash)
-    if (cached && Date.now() - cached.timestamp < CACHE_DURATION) {
-      return NextResponse.json({
-        success: true,
-        result: cached.result,
-        timestamp: new Date().toISOString(),
-        mode,
-        cached: true,
-        frameCount
-      })
-    }
-    
+
     // Handle different scan modes with enhanced error handling
     if (mode === 'eco') {
       try {
         const ecoResult = await analyzeImageRealTimeEco(base64Data)
-        
-        // Cache the result
-        rateLimitCache.set(imageHash, { result: ecoResult, timestamp: Date.now() })
-        
-        // Clean old cache entries periodically
-        if (Math.random() < 0.1) { // 10% chance to clean cache
-          for (const [key, value] of rateLimitCache.entries()) {
-            if (Date.now() - value.timestamp > CACHE_DURATION * 2) {
-              rateLimitCache.delete(key)
-            }
-          }
-        }
-        
+
         return NextResponse.json({
           success: true,
           result: ecoResult,
@@ -193,14 +145,7 @@ Focus on:
 - What should the user do next?`
     }
 
-    const model = getRealtimeVisionModel()
-    
-    // Create image part for Gemini
-    const imagePart = base64ToGenerativePart(base64Data, 'image/jpeg')
-
-    const result = await model.generateContent([prompt, imagePart])
-    const response = await result.response
-    const text = response.text()
+    const text = await analyzeImage(prompt, { data: base64Data, mimeType: 'image/jpeg' })
 
     // Parse the JSON response
     let scanResult: QuickScanResult
@@ -226,7 +171,7 @@ Focus on:
       success: true,
       result: scanResult,
       timestamp: new Date().toISOString(),
-      model: 'gemini-1.5-flash',
+      model: VISION_MODEL,
       mode
     })
 
@@ -252,10 +197,8 @@ Focus on:
 function analyzeImageHeuristically(base64Data: string): RealTimeEcoResult {
   // Simple heuristic analysis based on image characteristics
   const imageSize = base64Data.length
-  const hasTransparency = base64Data.includes('PNG') || base64Data.includes('png')
-  
   // Generate more intelligent fallback based on basic characteristics
-  let category: RealTimeEcoResult['category'] = 'unknown'
+  const category: RealTimeEcoResult['category'] = 'unknown'
   let sustainabilityScore = 60
   let tips = ['Position item clearly in good lighting', 'Fill camera frame with the item', 'Try the detailed scanner']
   
@@ -308,19 +251,12 @@ Return JSON:
 
   try {
     // Check if API key is configured
-    if (!process.env.GEMINI_API_KEY || process.env.GEMINI_API_KEY === 'your_gemini_api_key_here') {
+    if (!isGeminiConfigured()) {
       console.warn('GEMINI_API_KEY not configured, using heuristic analysis')
       return analyzeImageHeuristically(base64Data)
     }
 
-    const model = getRealtimeVisionModel() // Use Flash model for better quota efficiency
-    
-    // Create image part for Gemini
-    const imagePart = base64ToGenerativePart(base64Data, 'image/jpeg')
-
-    const result = await model.generateContent([systemPrompt, imagePart])
-    const response = await result.response
-    const responseText = response.text()
+    const responseText = await analyzeImage(systemPrompt, { data: base64Data, mimeType: 'image/jpeg' })
 
     // Parse JSON response
     let parsedResult: RealTimeEcoResult
@@ -438,7 +374,7 @@ export async function GET() {
   return NextResponse.json({
     status: 'Realtime Scanner API is running',
     timestamp: new Date().toISOString(),
-    models: ['gemini-1.5-flash', 'gemini-1.5-pro'],
+    model: VISION_MODEL,
     modes: ['product', 'eco'],
     capabilities: {
       realTimeEcoAnalysis: true,

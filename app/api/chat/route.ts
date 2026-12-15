@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getChatModel, getFlashModel, validateGeminiEnvironment } from '@/lib/gemini'
+import { CHAT_MODEL, isGeminiConfigured, sendChatMessage, type ChatTurn } from '@/lib/gemini'
+import { GROQ_MODEL, isGroqConfigured, sendGroqMessage } from '@/lib/groq'
+import { clientIp, rateLimit } from '@/lib/rate-limit'
+import { currentUser } from '@/lib/auth'
 
-// Validate environment variables
-try {
-  validateGeminiEnvironment()
-} catch (error) {
-  console.error('Environment validation failed:', error)
-}
+// One chat turn can cost money, so a caller may send at most this many per minute.
+const MAX_MESSAGES_PER_TURN = 20
+const MAX_MESSAGE_CHARS = 4000
+const MAX_CONTEXT_CHARS = 2000
 
 // Fallback responses for common shopping queries
 const fallbackResponses = {
@@ -88,20 +89,69 @@ function getFallbackResponse(userMessage: string): string {
   return "I'm currently running in basic mode with limited AI features, but I can still help with your shopping needs! Tell me what you're looking for - whether it's electronics, groceries, clothing, or anything else - and I'll do my best to assist you with product information and recommendations."
 }
 
+type Provider = 'gemini' | 'groq'
+
+/**
+ * Chat runs on Groq. Gemini is the fallback here and does the image scanners.
+ * The caller's choice wins when that key is set; null means a canned reply.
+ * "grok" is accepted as the old spelling of "groq".
+ */
+function selectProvider(requested: unknown): Provider | null {
+  if (requested === 'groq' || requested === 'grok') {
+    if (isGroqConfigured()) return 'groq'
+    return isGeminiConfigured() ? 'gemini' : null
+  }
+  if (requested === 'gemini') {
+    if (isGeminiConfigured()) return 'gemini'
+    return isGroqConfigured() ? 'groq' : null
+  }
+  if (isGroqConfigured()) return 'groq'
+  return isGeminiConfigured() ? 'gemini' : null
+}
+
 export async function POST(request: NextRequest) {
-  let requestData: any
-  
+  // Only a signed-in user may spend the AI keys.
+  const user = await currentUser()
+  if (!user) {
+    return NextResponse.json({ error: 'Sign in to use the assistant' }, { status: 401 })
+  }
+
+  const limit = rateLimit(`chat:${user.id}:${clientIp(request)}`, { max: 20, windowMs: 60_000 })
+  if (!limit.ok) {
+    return NextResponse.json(
+      { error: 'Too many messages. Wait a minute and try again.' },
+      { status: 429, headers: { 'Retry-After': String(limit.retryAfterSeconds) } },
+    )
+  }
+
+  type IncomingMessage = { type?: unknown; content?: string }
+  type ChatRequest = { messages?: IncomingMessage[]; context?: unknown; provider?: unknown }
+
+  let requestData: ChatRequest | undefined
+
   try {
     // Parse request data first and store it
-    requestData = await request.json()
-    const { messages, context } = requestData
+    const parsed = (await request.json()) as ChatRequest
+    requestData = parsed
+    const { messages, context } = parsed
     const requestMessages = messages || []
-    
-    // Check if API key is properly configured
-    if (!process.env.GEMINI_API_KEY) {
-      console.warn('GEMINI_API_KEY is not properly configured, using fallback mode')
+    const provider = selectProvider(requestData.provider)
+
+    // Keep the payload small: a long history or a huge message is not a chat.
+    if (!Array.isArray(requestMessages) || requestMessages.length > MAX_MESSAGES_PER_TURN) {
+      return NextResponse.json({ error: 'Send at most 20 messages' }, { status: 400 })
+    }
+
+    const lastTurn = requestMessages[requestMessages.length - 1]
+    if (lastTurn && (typeof lastTurn.content !== 'string' || lastTurn.content.length > MAX_MESSAGE_CHARS)) {
+      return NextResponse.json({ error: 'Message is too long' }, { status: 400 })
+    }
+
+    // No provider key is set, so answer with a canned reply instead of failing.
+    if (!provider) {
+      console.warn('No AI provider key is configured, using fallback mode')
       
-      const lastUserMessage = requestMessages?.filter((m: any) => m.type === 'user')?.pop()
+      const lastUserMessage = requestMessages.filter((m: IncomingMessage) => m.type === 'user').pop()
       const userMessageContent = lastUserMessage?.content || ''
       
       const fallbackResponse = getFallbackResponse(userMessageContent)
@@ -110,7 +160,7 @@ export async function POST(request: NextRequest) {
         success: true,
         message: fallbackResponse,
         fallback: true,
-        model: 'gemini-fallback',
+        model: 'fallback',
         error: 'API key not configured',
       })
     }
@@ -122,9 +172,9 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const model = getFlashModel() // Use Flash model instead of Pro for higher quotas
-
     // System prompt for TrustLens AI
+    const contextText = context ? JSON.stringify(context).slice(0, MAX_CONTEXT_CHARS) : 'General shopping assistance'
+
     const systemPrompt = `You are TrustLens AI, Walmart's trusted shopping assistant. You help customers make informed purchasing decisions by:
 
 1. **Product Analysis**: Analyze products for quality, value, and trustworthiness
@@ -135,7 +185,7 @@ export async function POST(request: NextRequest) {
 
 Always be helpful, honest, and focused on building customer trust. If you're unsure about something, say so rather than guessing.
 
-Context: ${context ? JSON.stringify(context) : 'General shopping assistance'}
+Context: ${contextText}
 
 Guidelines:
 - Be concise but informative
@@ -148,76 +198,44 @@ Guidelines:
 
 Respond as a knowledgeable, trustworthy shopping assistant.`
 
-    // Format messages for Gemini
-    const chatHistory = requestMessages.slice(0, -1).map((msg: any) => ({
-      role: msg.type === 'user' ? 'user' : 'model',
-      parts: [{ text: msg.content }],
-    }))
-
-    // Get the latest user message
+    const priorMessages = requestMessages.slice(0, -1)
+    const firstUserTurn = priorMessages.findIndex((msg: IncomingMessage) => msg.type === 'user')
     const latestMessage = requestMessages[requestMessages.length - 1]
-    
-    // Start chat with history
-    const chat = model.startChat({
-      history: [
-        {
-          role: 'user',
-          parts: [{ text: systemPrompt }],
-        },
-        {
-          role: 'model',
-          parts: [{ text: 'I understand. I\'m TrustLens AI, ready to help you make informed shopping decisions at Walmart with transparency and trust. How can I assist you today?' }],
-        },
-        ...chatHistory,
-      ],
-    })
 
-    // Try to send message with simple retry for rate limits
-    let result
-    try {
-      result = await chat.sendMessage(latestMessage.content)
-    } catch (apiError: any) {
-      // If rate limited, wait a moment and try with a shorter prompt
-      if (apiError.message?.includes('429') || apiError.message?.includes('quota')) {
-        await new Promise(resolve => setTimeout(resolve, 1000)) // Wait 1 second
-        
-        // Try with a simpler chat without full history
-        const simpleChat = model.startChat({
-          history: [
-            {
-              role: 'user', 
-              parts: [{ text: 'You are a helpful Walmart shopping assistant. Be concise and helpful.' }],
-            },
-            {
-              role: 'model',
-              parts: [{ text: 'I\'m ready to help with your Walmart shopping needs!' }],
-            },
-          ],
-        })
-        result = await simpleChat.sendMessage(latestMessage.content)
-      } else {
-        throw apiError
-      }
-    }
+    const history = (firstUserTurn === -1 ? [] : priorMessages.slice(firstUserTurn)).map(
+      (msg: IncomingMessage): ChatTurn => ({ role: msg.type === 'user' ? 'user' : 'model', text: msg.content ?? '' }),
+    )
 
-    const response = await result.response
-    const aiResponse = response.text()
+    // Groq writes the chat reply. Gemini is used when Groq is not configured.
+    const aiResponse =
+      provider === 'groq'
+        ? await sendGroqMessage({
+            systemInstruction: systemPrompt,
+            history,
+            message: latestMessage.content ?? '',
+          })
+        : await sendChatMessage({
+            systemInstruction: systemPrompt,
+            history,
+            message: latestMessage.content ?? '',
+          })
 
     return NextResponse.json({
       success: true,
       message: aiResponse,
-      model: 'gemini-1.5-flash',
+      provider,
+      model: provider === 'groq' ? GROQ_MODEL : CHAT_MODEL,
       timestamp: new Date().toISOString(),
     })
 
   } catch (error) {
-    console.error('Gemini Chat API Error:', error)
+    console.error('Chat API Error:', error)
     
     // Get the last user message for fallback response from stored request data
     let userMessageContent = ''
     try {
       if (requestData?.messages) {
-        const lastUserMessage = requestData.messages.filter((m: any) => m.type === 'user')?.pop()
+        const lastUserMessage = requestData.messages.filter((m: IncomingMessage) => m.type === 'user').pop()
         userMessageContent = lastUserMessage?.content || ''
       }
     } catch (parseError) {
@@ -238,8 +256,7 @@ Respond as a knowledgeable, trustworthy shopping assistant.`
       success: true,
       message: fallbackMessage,
       fallback: true,
-      model: 'gemini-fallback',
-      error: errorMessage,
+      model: 'fallback',
     })
   }
 }
@@ -248,7 +265,9 @@ export async function GET() {
   return NextResponse.json({
     status: 'TrustLens AI Chat API is running',
     timestamp: new Date().toISOString(),
-    model: 'gemini-1.5-pro',
-    provider: 'Google Gemini',
+    providers: {
+      gemini: { model: CHAT_MODEL, configured: isGeminiConfigured() },
+      groq: { model: GROQ_MODEL, configured: isGroqConfigured() },
+    },
   })
 }

@@ -1,27 +1,66 @@
+"use client"
+
+import { useEffect, useState } from "react"
+import { Clock, Package } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Clock, Star } from "lucide-react"
+import { loadScanHistory, SCAN_HISTORY_EVENT, type ScanHistoryEntry } from "@/lib/scan-history"
+
+function timeAgo(timestamp: number): string {
+  const seconds = Math.round((Date.now() - timestamp) / 1000)
+  if (seconds < 60) return "just now"
+
+  const minutes = Math.round(seconds / 60)
+  if (minutes < 60) return `${minutes} min ago`
+
+  const hours = Math.round(minutes / 60)
+  if (hours < 24) return `${hours} h ago`
+
+  return `${Math.round(hours / 24)} d ago`
+}
+
+/** The API returns ISO dates; the browser list keeps milliseconds. */
+function fromAccount(scan: { barcode: string; name: string; scannedAt: string }): ScanHistoryEntry {
+  return { barcode: scan.barcode, name: scan.name, scannedAt: Date.parse(scan.scannedAt) }
+}
 
 export function RecentScans() {
-  const recentScans = [
-    {
-      name: "Tide Laundry Detergent",
-      rating: 4.3,
-      time: "1 hour ago",
-      image: "https://www.google.com/imgres?q=tide%20laundry%20detergent&imgurl=https%3A%2F%2Fimages.ctfassets.net%2Fajjw8wywicb3%2F7itBn56qJDuAgKOVba3ZRx%2Fd5499bbcfe1c7c62e7b9f27d93e9de80%2FTide_Powder_Original_hero_SP_748x748.jpg%3Ffm%3Dpng&imgrefurl=https%3A%2F%2Ftide.com%2Fen-us%2Fshop%2Ftype%2Fpowder%2Ftide-original-powder&docid=dzIGfxF9cL4RjM&tbnid=_tRZU7GwF84A-M&vet=12ahUKEwiAneeLna2PAxX2cmwGHQs6GekQM3oECCgQAA..i&w=748&h=748&hcb=2&ved=2ahUKEwiAneeLna2PAxX2cmwGHQs6GekQM3oECCgQAA",
-    },
-    {
-      name: "Himalaya Herbal Toothpaste",
-      rating: 4.7,
-      time: "2 hours ago",
-      image: "https://www.google.com/imgres?q=himalaya%20herbal%20toothpaste&imgurl=https%3A%2F%2Fonemg.gumlet.io%2Fl_watermark_346%2Cw_480%2Ch_480%2Fa_ignore%2Cw_480%2Ch_480%2Cc_fit%2Cq_auto%2Cf_auto%2Foqhj9kt9phbujer9ehrp.jpg%3Fdpr%3D2%26format%3Dauto&imgrefurl=https%3A%2F%2Fwww.1mg.com%2Fotc%2Fhimalaya-complete-care-toothpaste-otc340149%3Fsrsltid%3DAfmBOorwmphs4sa0Wfk-RE8LkjHnFQTqHVTw4w9UizlC_MxIh9eCtEgK&docid=Vn-Iy3G5xRtrFM&tbnid=SxBKFhAr3EfMaM&vet=12ahUKEwjBjZW0na2PAxXGW2wGHW4XDowQM3oECBcQAA..i&w=480&h=257&hcb=2&ved=2ahUKEwjBjZW0na2PAxXGW2wGHW4XDowQM3oECBcQAA",
-    },
-    {
-      name: "LG Washing Machine",
-      rating: 4.1,
-      time: "5 hours ago",
-      image: "https://www.google.com/aclk?sa=L&ai=DChsSEwj539TTna2PAxW91RYFHakoDhQYACICCAEQCRoCdGw&co=1&ase=2&gclid=Cj0KCQjw_L_FBhDmARIsAItqgt4mhOsylvFnotT1qXs0zl16zIaWlxzeh4xMXGOdHmTsktMfiV5Zlj0aAnAaEALw_wcB&cce=2&category=acrcp_v1_32&sig=AOD64_3kxXNCe3A4INnzFAmRJewzWjNjvw&ctype=5&q=&nis=4&ved=2ahUKEwilg87Tna2PAxXEhlYBHWz0N54Q9aACKAB6BAgEEDU&adurl=",
-    },
-  ]
+  const [scans, setScans] = useState<ScanHistoryEntry[]>([])
+  const [isAccountHistory, setIsAccountHistory] = useState(false)
+
+  useEffect(() => {
+    let active = true
+
+    // The browser list changes at once after a scan; the account list is read once.
+    const showBrowserHistory = () => {
+      if (active) setScans(loadScanHistory())
+    }
+
+    showBrowserHistory()
+
+    fetch("/api/scans")
+      .then(async (response) => {
+        if (!response.ok) return
+        const data = await response.json()
+        if (active && Array.isArray(data.scans) && data.scans.length > 0) {
+          setScans(data.scans.map(fromAccount))
+          setIsAccountHistory(true)
+        }
+      })
+      .catch(() => {
+        // Keep the browser list.
+      })
+
+    window.addEventListener(SCAN_HISTORY_EVENT, showBrowserHistory)
+    window.addEventListener("storage", showBrowserHistory)
+    return () => {
+      active = false
+      window.removeEventListener(SCAN_HISTORY_EVENT, showBrowserHistory)
+      window.removeEventListener("storage", showBrowserHistory)
+    }
+  }, [])
+
+  // Nothing has been scanned yet, so there is nothing to list.
+  if (scans.length === 0) return null
 
   return (
     <Card>
@@ -32,22 +71,20 @@ export function RecentScans() {
         </CardTitle>
       </CardHeader>
       <CardContent>
+        <p className="text-xs text-gray-500 mb-3">
+          {isAccountHistory ? "Saved to your account." : "Saved in this browser."}
+        </p>
         <div className="space-y-4">
-          {recentScans.map((scan, index) => (
-            <div key={index} className="flex items-center space-x-3 p-3 rounded-lg hover:bg-gray-50 cursor-pointer">
-              <img
-                src={scan.image || "/placeholder.svg"}
-                alt={scan.name}
-                className="w-12 h-12 object-cover rounded-lg"
-              />
-              <div className="flex-1">
-                <h4 className="font-medium text-gray-900 text-sm">{scan.name}</h4>
-                <div className="flex items-center justify-between mt-1">
-                  <div className="flex items-center space-x-1">
-                    <Star className="w-3 h-3 text-yellow-400 fill-current" />
-                    <span className="text-xs text-gray-600">{scan.rating}</span>
-                  </div>
-                  <span className="text-xs text-gray-500">{scan.time}</span>
+          {scans.map((scan) => (
+            <div key={scan.barcode} className="flex items-center space-x-3 p-3 rounded-lg hover:bg-gray-50">
+              <div className="w-12 h-12 bg-gray-100 rounded-lg flex items-center justify-center shrink-0">
+                <Package className="w-6 h-6 text-gray-400" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <h4 className="font-medium text-gray-900 text-sm truncate">{scan.name}</h4>
+                <div className="flex items-center justify-between mt-1 gap-2">
+                  <span className="text-xs text-gray-500 font-mono truncate">{scan.barcode}</span>
+                  <span className="text-xs text-gray-500 shrink-0">{timeAgo(scan.scannedAt)}</span>
                 </div>
               </div>
             </div>

@@ -16,7 +16,7 @@ Experience authentic social proof scanning and sustainable shopping gamification
 
 ### **🔥 New Features**
 - **Mobile-Optimized Real-Time Eco Scanner** - Enhanced camera interface with responsive design for all devices
-- **Enhanced AI Integration** - Dual AI support with Google Gemini 1.5 Pro and OpenAI for superior intelligence
+- **Enhanced AI Integration** - Dual AI support with Google Gemini (image scans) and Groq (chat)
 - **Real-time Scanning** - Live barcode and QR code processing with instant feedback
 - **Advanced Camera System** - Multiple camera implementations with fallback support and mobile optimization
 - **Business Intelligence Dashboard** - Comprehensive analytics for retailers and power users
@@ -100,12 +100,11 @@ Experience authentic social proof scanning and sustainable shopping gamification
 - **Mobile-First Camera Interface** - Responsive camera controls with touch optimization
 
 ### **AI & Intelligence**
-- **Google Gemini AI (v0.24.1)** - Latest multimodal AI for advanced product analysis
-- **Gemini 1.5 Pro** - State-of-the-art vision capabilities for image analysis and eco-scanner
-- **OpenAI Integration (v5.8.2)** - Enhanced conversational AI with GPT-4 Turbo support
+- **Google Gemini (@google/genai)** - Vision analysis for the scanner routes
+- **Gemini 3.8 Flash** - Default model for image analysis and the chat fallback
+- **Groq** - Chat replies through the OpenAI-compatible Groq API (`openai/gpt-oss-120b`)
 - **Barcode Lookup API** - Real-time product data retrieval and validation
-- **Multi-Model AI Support** - Intelligent routing between AI providers for optimal performance
-- **Edge AI Processing** - Local processing capabilities for faster responses
+- **Multi-Model AI Support** - Groq for chat, Gemini for images, with automatic fallback
 
 ### **UI & Styling**
 - **Tailwind CSS 3.4.17** - Latest utility-first CSS framework with container queries
@@ -158,10 +157,17 @@ Experience authentic social proof scanning and sustainable shopping gamification
    ```env
    # AI Configuration
    GEMINI_API_KEY=your_gemini_api_key_here
-   OPENAI_API_KEY=your_openai_api_key_here
-   
-   # API Keys
-   NEXT_PUBLIC_BARCODE_API_KEY=your_barcode_api_key_here
+   GROQ_API_KEY=your_groq_api_key_here
+
+   # Database (accounts, sessions, products)
+   MONGODB_URI=mongodb+srv://user:password@cluster.mongodb.net/
+
+   # Walmart Affiliate API
+   WALMART_CONSUMER_ID=your_consumer_id
+   WALMART_PRIVATE_KEY=your_private_key
+
+   # Optional barcode lookup service
+   # BARCODE_API_KEY=your_barcode_api_key_here
    
    # Application Settings
    NEXT_PUBLIC_APP_URL=http://localhost:3000
@@ -179,13 +185,12 @@ Experience authentic social proof scanning and sustainable shopping gamification
    3. Click "Create API Key"
    4. Copy the key to your `.env.local` file
 
-   **OpenAI API Key:**
-   1. Visit [OpenAI Platform](https://platform.openai.com/api-keys)
-   2. Sign in to your OpenAI account
-   3. Click "Create new secret key"
-   4. Copy the key to your `.env.local` file
+   **Groq API Key:**
+   1. Visit [Groq Console](https://console.groq.com/keys)
+   2. Sign in and create an API key
+   3. Copy the key to your `.env.local` file
 
-   **Note:** The application uses both Google Gemini 1.5 Pro and OpenAI for advanced AI capabilities including image analysis, natural language processing, and intelligent recommendations.
+   **Note:** Gemini analyses the scanner images; Groq writes the chat replies. If a key is missing, the app falls back to the other provider, then to canned replies.
 
 4. **Run the development server**
    ```bash
@@ -289,7 +294,7 @@ components/
 - **Measurable Impact** - Track individual and community environmental contributions with precision
 
 ### **Technology Innovation**
-- **Advanced AI Integration** - Google Gemini 1.5 Pro and OpenAI for multimodal analysis, trust scoring, and natural language processing
+- **Advanced AI Integration** - Gemini for multimodal analysis, Groq for conversational answers
 - **Real-time Social Proof** - Instant access to trusted network insights while protecting privacy
 - **Omnichannel Excellence** - Unified experience across online and offline shopping channels
 - **Edge Computing** - Local processing for camera scanning and immediate feedback

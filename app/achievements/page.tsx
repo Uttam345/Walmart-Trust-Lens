@@ -1,26 +1,40 @@
-import { Header } from "@/components/header"
+import { currentUser } from "@/lib/auth"
+import { SignInGate } from "@/components/sign-in-gate"
 import { AchievementGrid } from "@/components/achievement-grid"
-import { ProgressStats } from "@/components/progress-stats"
-import { Leaderboard } from "@/components/leaderboard"
 
-export default function AchievementsPage() {
+export const dynamic = "force-dynamic"
+
+
+export default async function AchievementsPage() {
+  const user = await currentUser()
+
+  if (!user) {
+    return (
+      <SignInGate
+        feature="achievements"
+        description="Sign in to see the badges we plan to add. Badge progress is not tracked yet."
+        nextPath="/achievements"
+        icon="scan"
+        points={[
+          "See the badges planned for the scanner, eco scanner and community",
+          "No points to buy and no hidden rewards",
+          "Badges are a preview for now",
+        ]}
+      />
+    )
+  }
+
   return (
     <div className="min-h-screen bg-gray-50">
-      <Header />
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold text-gray-900 mb-2">Achievements</h1>
-          <p className="text-gray-600">Track your progress and unlock rewards</p>
-        </div>
-        <div className="grid grid-cols-1 lg:grid-cols-4 gap-8">
-          <div className="lg:col-span-3 space-y-8">
-            <ProgressStats />
-            <AchievementGrid />
-          </div>
-          <div>
-            <Leaderboard />
-          </div>
-        </div>
+      <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
+        <header className="mb-8">
+          <h1 className="text-3xl font-bold text-gray-900">Achievements</h1>
+          <p className="mt-2 max-w-2xl text-gray-600">
+            {user.email}, this page shows the badges we plan to add. Badge progress is not counted yet.
+          </p>
+        </header>
+
+        <AchievementGrid />
       </div>
     </div>
   )

@@ -4,7 +4,7 @@ import { useState, useRef, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useToast } from "@/hooks/use-toast"
-import { Send, Bot, User, Loader2, AlertCircle, Copy, ThumbsUp, ThumbsDown, RotateCcw, Sparkles, ShoppingCart, Package, Menu, Settings, Share2, Trash2, TreePine } from "lucide-react"
+import { Send, User, Loader2, AlertCircle, Copy, RotateCcw, Sparkles, ShoppingCart, Package, Share2, Trash2, TreePine } from "lucide-react"
 
 interface Message {
   type: "user" | "bot"
@@ -15,22 +15,20 @@ interface Message {
 }
 
 interface ChatContext {
-  scannedProducts?: any[]
-  userPreferences?: any
+  scannedProducts?: unknown[]
+  userPreferences?: Record<string, unknown>
   currentLocation?: string
 }
 
+const WELCOME_MESSAGE =
+  "Welcome to Walmart TrustLens! I can help you compare products, explain a label and plan a purchase. I do not see live prices or stock, so check the product page before you buy. What are you shopping for today?"
+
 export function AIChat({ context }: { context?: ChatContext }) {
   const [messages, setMessages] = useState<Message[]>([
-    {
-      id: 'welcome',
-      type: 'bot',
-      content: "Welcome to Walmart TrustLens! I'm your AI shopping assistant. I can help you find products, compare prices, get recommendations, and make informed purchasing decisions with transparency and trust. What are you looking for today?",
-    }
+    { id: "welcome", type: "bot", content: WELCOME_MESSAGE },
   ])
   const [input, setInput] = useState("")
   const [isLoading, setIsLoading] = useState(false)
-  const [isHydrated, setIsHydrated] = useState(false)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const { toast } = useToast()
@@ -46,18 +44,6 @@ export function AIChat({ context }: { context?: ChatContext }) {
   useEffect(() => {
     inputRef.current?.focus()
   }, [])             // Focus input field when component mounts
-
-  useEffect(() => {
-    // Set hydrated state after client-side hydration
-    setIsHydrated(true)
-    
-    // Add timestamp to welcome message after hydration
-    setMessages(prev => prev.map(msg => 
-      msg.id === 'welcome' && !msg.timestamp 
-        ? { ...msg, timestamp: new Date() }
-        : msg
-    ))
-  }, [])
 
   const copyToClipboard = async (text: string) => {
     try {
@@ -77,13 +63,7 @@ export function AIChat({ context }: { context?: ChatContext }) {
   }
 
   const clearChat = () => {
-    setMessages([
-      {
-        id: 'welcome',
-        type: 'bot',
-        content: "Welcome to Walmart TrustLens! I'm your AI shopping assistant. I can help you find products, compare prices, get recommendations, and make informed purchasing decisions with transparency and trust. What are you looking for today?",
-      }
-    ])
+    setMessages([{ id: "welcome", type: "bot", content: WELCOME_MESSAGE }])
     toast({
       title: "Chat cleared",
       description: "All messages have been deleted",
@@ -110,7 +90,7 @@ export function AIChat({ context }: { context?: ChatContext }) {
         title: "Chat copied",
         description: "Conversation copied to clipboard",
       })
-    } catch (err) {
+    } catch {
       toast({
         title: "Share failed",
         description: "Unable to copy conversation",
@@ -150,6 +130,12 @@ export function AIChat({ context }: { context?: ChatContext }) {
           timestamp: new Date(),
         }
         setMessages(prev => [...prev, botMessage])
+      } else {
+        toast({
+          title: "Could not get an answer",
+          description: data.error ?? "Please try again in a moment.",
+          variant: "destructive",
+        })
       }
     } catch (error) {
       console.error('Regenerate error:', error)
@@ -207,7 +193,7 @@ export function AIChat({ context }: { context?: ChatContext }) {
         const errorMessage: Message = {
           id: `msg-${Date.now()}-error`,
           type: "bot",
-          content: data.message || "I'm sorry, I encountered an error. Please try again.",
+          content: data.message || data.error || "I'm sorry, I encountered an error. Try again in a moment.",
           timestamp: new Date(),
           error: true,
         }
@@ -267,7 +253,7 @@ export function AIChat({ context }: { context?: ChatContext }) {
                 <span className="font-medium text-sm text-gray-900">
                   {isUser ? "You" : "Assistant"}
                 </span>
-                {message.timestamp && isHydrated && (
+                {message.timestamp && (
                   <span className="text-xs text-gray-500 hidden md:inline">
                     {message.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                   </span>
@@ -282,12 +268,13 @@ export function AIChat({ context }: { context?: ChatContext }) {
 
               {/* Message Actions - Only for bot messages */}
               {!isUser && !isError && (
-                <div className="flex items-center gap-1 mt-2 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+                <div className="mt-2 flex items-center gap-1 opacity-100 transition-opacity duration-200 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100">
                   <Button
                     variant="ghost"
                     size="sm"
                     onClick={() => copyToClipboard(message.content)}
-                    className="h-7 px-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-md"
+                    className="h-7 px-2 rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-600"
+                    aria-label="Copy message"
                     title="Copy message"
                   >
                     <Copy className="w-3 h-3" />
@@ -296,26 +283,11 @@ export function AIChat({ context }: { context?: ChatContext }) {
                     variant="ghost"
                     size="sm"
                     onClick={() => regenerateResponse(index + 1)}
-                    className="h-7 px-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-md"
+                    className="h-7 px-2 rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-600"
+                    aria-label="Regenerate response"
                     title="Regenerate response"
                   >
                     <RotateCcw className="w-3 h-3" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 px-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-md"
-                    title="Good response"
-                  >
-                    <ThumbsUp className="w-3 h-3" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 px-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-md"
-                    title="Bad response"
-                  >
-                    <ThumbsDown className="w-3 h-3" />
                   </Button>
                 </div>
               )}
@@ -336,7 +308,7 @@ export function AIChat({ context }: { context?: ChatContext }) {
           </div>
           <div>
             <h2 className="font-semibold text-gray-900 text-sm md:text-base">AI Shopping Assistant</h2>
-            <p className="text-xs text-gray-500 hidden md:block">Powered by Gemini Pro 2.5</p>
+            <p className="text-xs text-gray-500 hidden md:block">Ask about products, prices and labels</p>
           </div>
         </div>
         <div className="flex items-center gap-1">
@@ -345,7 +317,8 @@ export function AIChat({ context }: { context?: ChatContext }) {
             size="sm" 
             className="h-8 w-8 p-0 text-gray-500 hover:text-gray-700"
             onClick={shareChat}
-            title="Share conversation"
+            aria-label="Copy the conversation"
+            title="Copy the conversation"
           >
             <Share2 className="w-4 h-4" />
           </Button>
@@ -354,12 +327,10 @@ export function AIChat({ context }: { context?: ChatContext }) {
             size="sm" 
             className="h-8 w-8 p-0 text-gray-500 hover:text-gray-700"
             onClick={clearChat}
+            aria-label="Clear chat"
             title="Clear chat"
           >
             <Trash2 className="w-4 h-4" />
-          </Button>
-          <Button variant="ghost" size="sm" className="h-8 w-8 p-0 text-gray-500 hover:text-gray-700 md:hidden">
-            <Menu className="w-4 h-4" />
           </Button>
         </div>
       </div>
@@ -373,29 +344,30 @@ export function AIChat({ context }: { context?: ChatContext }) {
             </div>
             <h3 className="text-lg md:text-xl font-semibold text-gray-900 mb-2">Welcome to AI Shopping Assistant</h3>
             <p className="text-gray-600 max-w-md mb-8">
-              I'm here to help you make smarter purchasing decisions, find the best deals, and discover products that match your needs.
+              I can help you compare products, explain a label and plan a purchase. I do not see
+              live prices or stock, so check the product page before you buy.
             </p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 w-full max-w-md">
               <Button 
                 variant="outline" 
                 className="justify-start h-auto p-4 text-left"
-                onClick={() => setInput("Find me the best deals on electronics")}
+                onClick={() => setInput("Help me compare two similar products")}
               >
                 <Package className="w-4 h-4 mr-3 text-blue-600" />
                 <div>
-                  <div className="font-medium">Find Products</div>
-                  <div className="text-xs text-gray-500">Search for items you need</div>
+                  <div className="font-medium">Compare products</div>
+                  <div className="text-xs text-gray-500">Weigh two options</div>
                 </div>
               </Button>
               <Button 
                 variant="outline" 
                 className="justify-start h-auto p-4 text-left"
-                onClick={() => setInput("Compare prices for iPhone 15")}
+                onClick={() => setInput("What should I check on a product label?")}
               >
                 <ShoppingCart className="w-4 h-4 mr-3 text-green-600" />
                 <div>
-                  <div className="font-medium">Compare Prices</div>
-                  <div className="text-xs text-gray-500">Get the best deals</div>
+                  <div className="font-medium">Read a label</div>
+                  <div className="text-xs text-gray-500">Understand the details</div>
                 </div>
               </Button>
             </div>
@@ -441,37 +413,37 @@ export function AIChat({ context }: { context?: ChatContext }) {
                 variant="outline" 
                 size="sm" 
                 className="text-xs whitespace-nowrap h-8 px-3"
-                onClick={() => setInput("What are the best smartphone deals right now?")}
+                onClick={() => setInput("Help me compare two laptops")}
               >
                 <Package className="w-3 h-3 mr-1" />
-                Best Deals
+                Compare
               </Button>
               <Button 
                 variant="outline" 
                 size="sm" 
                 className="text-xs whitespace-nowrap h-8 px-3"
-                onClick={() => setInput("Compare iPhone vs Samsung Galaxy")}
+                onClick={() => setInput("What should I check on a product label?")}
               >
                 <ShoppingCart className="w-3 h-3 mr-1" />
-                Compare Products
+                Read a label
               </Button>
               <Button 
                 variant="outline" 
                 size="sm" 
                 className="text-xs whitespace-nowrap h-8 px-3"
-                onClick={() => setInput("I need a laptop under 50000")}
+                onClick={() => setInput("Help me choose a laptop under 50000")}
               >
                 <Sparkles className="w-3 h-3 mr-1" />
-                Find Budget Options
+                Budget help
               </Button>
               <Button 
                 variant="outline" 
                 size="sm" 
                 className="text-xs whitespace-nowrap h-8 px-3"
-                onClick={() => setInput("Help me find sustainable products")}
+                onClick={() => setInput("How can I tell if packaging is recyclable?")}
               >
                 <TreePine className="w-3 h-3 mr-1" />
-                Eco-Friendly
+                Eco packaging
               </Button>
             </div>
           )}
@@ -482,8 +454,9 @@ export function AIChat({ context }: { context?: ChatContext }) {
               ref={inputRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Message Assistant..."
-              onKeyPress={handleKeyPress}
+              placeholder="Ask a question..."
+              aria-label="Message the assistant"
+              onKeyDown={handleKeyPress}
               className="pr-12 py-3 text-base border-gray-300 rounded-xl resize-none focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-gray-50 focus:bg-white transition-colors"
               disabled={isLoading}
             />
@@ -492,6 +465,7 @@ export function AIChat({ context }: { context?: ChatContext }) {
             <Button 
               onClick={handleSend} 
               disabled={isLoading || !input.trim()}
+              aria-label="Send message"
               className="absolute right-2 top-1/2 transform -translate-y-1/2 w-8 h-8 p-0 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 rounded-lg"
             >
               {isLoading ? (

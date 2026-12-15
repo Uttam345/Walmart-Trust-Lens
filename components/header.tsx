@@ -1,309 +1,254 @@
 "use client"
 
-import { Suspense, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import Link from "next/link"
-import { usePathname } from "next/navigation"
-import { Scan, Users, Leaf, Trophy, MessageCircle, Menu, X, Shield } from "lucide-react"
+import { usePathname, useRouter } from "next/navigation"
+import { Scan, Users, Leaf, Trophy, MessageCircle, Menu, X, Shield, User } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
-function HeaderContent() {
+export function Header() {
   const pathname = usePathname()
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
+  const router = useRouter()
+  // The menu belongs to the path it opened on, so navigation closes it without an effect.
+  const [menuPath, setMenuPath] = useState<string | null>(null)
+  const isMobileMenuOpen = menuPath === pathname
+  const [email, setEmail] = useState<string | null>(null)
+  const [isSigningOut, setIsSigningOut] = useState(false)
 
-  const isActive = (path: string) => {
-    return pathname === path
+  const readSession = useCallback(() => {
+    fetch("/api/auth/me")
+      .then((response) => response.json())
+      .then((data) => setEmail(data.user?.email ?? null))
+      .catch(() => setEmail(null))
+  }, [])
+
+  useEffect(() => {
+    readSession()
+    // The sign-in form fires this after a successful sign-in.
+    window.addEventListener("trustlens:auth-changed", readSession)
+    return () => window.removeEventListener("trustlens:auth-changed", readSession)
+  }, [readSession])
+
+  useEffect(() => {
+    if (!isMobileMenuOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuPath(null)
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [isMobileMenuOpen])
+
+  const signOut = async () => {
+    setIsSigningOut(true)
+    try {
+      await fetch("/api/auth/signout", { method: "POST" })
+      setEmail(null)
+      setMenuPath(null)
+      router.refresh()
+    } finally {
+      setIsSigningOut(false)
+    }
   }
+
+  const closeMenu = () => setMenuPath(null)
+  const isActive = (path: string) => pathname === path
 
   const navigationItems = [
     { href: "/", label: "Home", icon: null },
     { href: "/scanner", label: "Scanner", icon: Scan },
     { href: "/assistant", label: "AI Assistant", icon: MessageCircle },
-    { href: "/sustainability", label: "Eco Hub", icon: Leaf },
+    { href: "/sustainability", label: "Eco Guidance", icon: Leaf },
     { href: "/social", label: "Community", icon: Users },
     { href: "/achievements", label: "Achievements", icon: Trophy },
   ]
 
   return (
-    <header className="border-b border-gray-100 bg-white/95 backdrop-blur-lg sticky top-0 z-50 shadow-sm">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16">
+    <header className="sticky top-0 z-50 border-b border-gray-100 bg-white/95 shadow-sm backdrop-blur-lg">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <div className="relative z-50 flex h-16 items-center justify-between gap-4">
           {/* Logo */}
-          <Link href="/" className="flex items-center space-x-2 z-50">
-            <div className="w-8 h-8 bg-gradient-to-br from-blue-600 to-blue-700 rounded-xl flex items-center justify-center shadow-lg">
-              <Shield className="w-5 h-5 text-white" />
+          <Link href="/" className="flex shrink-0 items-center space-x-2">
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-blue-700 shadow-lg">
+              <Shield className="h-5 w-5 text-white" />
             </div>
             <div className="hidden sm:block">
-              <h1 className="text-lg font-bold text-gray-900">TrustLens</h1>
-              <p className="text-xs text-gray-500 -mt-1">by Walmart</p>
+              <h1 className="text-lg font-bold leading-tight text-gray-900">TrustLens</h1>
+              <p className="-mt-1 text-xs text-gray-500">by Walmart</p>
             </div>
-            <div className="sm:hidden">
-              <h1 className="text-lg font-bold text-gray-900">TrustLens</h1>
-            </div>
+            <h1 className="text-lg font-bold text-gray-900 sm:hidden">TrustLens</h1>
           </Link>
 
-          {/* Desktop Navigation */}
-          <nav className="hidden lg:flex items-center space-x-1">
+          {/* Desktop navigation */}
+          <nav aria-label="Main" className="hidden items-center gap-1 xl:flex">
             {navigationItems.map((item) => (
               <Link
                 key={item.href}
                 href={item.href}
+                aria-current={isActive(item.href) ? "page" : undefined}
                 className={cn(
-                  "relative px-4 py-2 rounded-xl text-sm font-medium transition-all duration-200 flex items-center space-x-2",
+                  "flex items-center space-x-2 rounded-xl px-3 py-2 text-sm font-medium transition-colors",
                   isActive(item.href)
-                    ? "text-blue-600 bg-blue-50 shadow-sm"
-                    : "text-gray-600 hover:text-blue-600 hover:bg-blue-50/50"
+                    ? "bg-blue-50 text-blue-600 shadow-sm"
+                    : "text-gray-600 hover:bg-blue-50/50 hover:text-blue-600",
                 )}
               >
-                {item.icon && <item.icon className="w-4 h-4" />}
+                {item.icon && <item.icon className="h-4 w-4" />}
                 <span>{item.label}</span>
-                {/* {isActive(item.href) && (
-                  <div className="absolute bottom-0 left-1/2 transform -translate-x-1/2 w-1 h-1 bg-blue-600 rounded-full"></div>
-                )} */} {/* removed active indicator dot for cleaner look */}
               </Link>
             ))}
           </nav>
 
-          {/* Desktop Right Section */}
-          <div className="hidden lg:flex items-center space-x-4">
-            <div className="flex items-center space-x-2 px-3 py-1.5 bg-gradient-to-r from-yellow-50 to-yellow-100 rounded-full">
-              <div className="w-2 h-2 bg-yellow-400 rounded-full animate-pulse"></div>
-              <span className="text-sm font-medium text-yellow-700">2,500 Points</span>
-              <span className="text-xs font-bold text-yellow-600 bg-yellow-200 px-2 py-0.5 rounded-full">GOLD</span>
-            </div>
-            <Button 
-              variant="outline" 
-              size="sm" 
-              className="bg-white/80 backdrop-blur-sm text-gray-700 border-gray-200 hover:bg-gray-50 hover:border-gray-300 transition-all duration-200"
-            >
-              Sign In
-            </Button>
+          {/* Desktop account actions */}
+          <div className="hidden shrink-0 items-center gap-2 border-l border-gray-200 pl-3 xl:flex">
+            {email ? (
+              <>
+                <span
+                  className="flex max-w-[160px] items-center gap-1.5 truncate text-sm text-gray-600"
+                  title={email}
+                >
+                  <User className="h-4 w-4 shrink-0 text-gray-400" />
+                  <span className="truncate">{email}</span>
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="rounded-xl"
+                  onClick={signOut}
+                  disabled={isSigningOut}
+                >
+                  {isSigningOut ? "Signing out…" : "Sign out"}
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button asChild variant="ghost" size="sm" className="rounded-xl">
+                  <Link href="/auth">Sign in</Link>
+                </Button>
+                <Button
+                  asChild
+                  size="sm"
+                  className="rounded-xl bg-blue-600 text-white hover:bg-blue-700"
+                >
+                  <Link href="/auth?mode=signup">Create account</Link>
+                </Button>
+              </>
+            )}
           </div>
 
-          {/* Mobile Menu Button */}
-          <div className="lg:hidden flex items-center space-x-2">
+          {/* Mobile actions */}
+          <div className="flex items-center gap-2 xl:hidden">
+            {!email && (
+              <Button asChild variant="outline" size="sm" className="rounded-xl">
+                <Link href="/auth" onClick={closeMenu}>
+                  Sign in
+                </Link>
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="sm"
               className={cn(
-                "p-2 rounded-xl transition-all duration-200 hover:bg-blue-50",
-                isMobileMenuOpen ? "bg-blue-50 text-blue-600" : "text-gray-600 hover:text-blue-600"
+                "rounded-xl p-2 transition-colors hover:bg-blue-50",
+                isMobileMenuOpen ? "bg-blue-50 text-blue-600" : "text-gray-600 hover:text-blue-600",
               )}
-              onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+              onClick={() => setMenuPath(isMobileMenuOpen ? null : pathname)}
+              aria-label={isMobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
+              aria-expanded={isMobileMenuOpen}
+              aria-controls="mobile-menu"
             >
-              {isMobileMenuOpen ? (
-                <X className="w-5 h-5 transition-transform duration-200 rotate-0" />
-              ) : (
-                <Menu className="w-5 h-5 transition-transform duration-200" />
-              )}
+              {isMobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
             </Button>
           </div>
         </div>
 
-        {/* Modern Mobile Dropdown Menu */}
+        {/* Mobile navigation tray */}
         {isMobileMenuOpen && (
           <>
-            {/* Backdrop Overlay */}
-            <div 
-              className="lg:hidden fixed inset-0 bg-black/20 backdrop-blur-sm z-40"
-              onClick={() => setIsMobileMenuOpen(false)}
+            <div
+              className="fixed inset-0 z-40 bg-black/20 backdrop-blur-sm xl:hidden"
+              onClick={closeMenu}
+              aria-hidden="true"
             />
-            
-            {/* Dropdown Menu */}
-            <div className="lg:hidden absolute top-16 right-4 w-80 glass-effect rounded-2xl shadow-2xl border border-gray-100/50 z-50 overflow-hidden dropdown-enter">
-              {/* Header Section */}
-              <div className="px-6 py-4 bg-gradient-to-r from-blue-50 to-indigo-50 border-b border-gray-100/50">
-                <div className="flex items-center space-x-3">
-                  <div className="w-10 h-10 bg-gradient-to-br from-blue-600 to-blue-700 rounded-xl flex items-center justify-center shadow-lg">
-                    <Shield className="w-5 h-5 text-white" />
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-gray-900">TrustLens Menu</h3>
-                    <p className="text-xs text-gray-500">Navigate to any section</p>
-                  </div>
-                </div>
-              </div>
 
-              {/* Navigation Items in Mobile Menu */}
-              <div className="px-3 py-4 space-y-1">
+            <div
+              id="mobile-menu"
+              className="glass-effect dropdown-enter absolute right-3 top-[4.5rem] z-50 max-h-[calc(100dvh-5.5rem)] w-[min(20rem,calc(100vw-1.5rem))] overflow-y-auto rounded-2xl border border-gray-100/50 shadow-2xl xl:hidden"
+            >
+              <nav aria-label="Mobile" className="space-y-1 p-3">
                 {navigationItems.map((item, index) => (
                   <Link
                     key={item.href}
                     href={item.href}
-                    onClick={() => setIsMobileMenuOpen(false)}
+                    onClick={closeMenu}
+                    aria-current={isActive(item.href) ? "page" : undefined}
+                    style={{ animationDelay: `${index * 40}ms` }}
                     className={cn(
-                      "group flex items-center space-x-3 px-4 py-3.5 rounded-xl text-base font-medium smooth-transition relative overflow-hidden hover-glow",
+                      "group flex items-center space-x-3 rounded-xl px-4 py-3 text-base font-medium transition-colors",
                       isActive(item.href)
-                        ? "text-blue-600 bg-gradient-to-r from-blue-50 to-blue-100 shadow-md border border-blue-200/50"
-                        : "text-gray-700 hover:text-blue-600 hover:bg-gradient-to-r hover:from-blue-50/50 hover:to-indigo-50/50 hover:shadow-sm"
+                        ? "border border-blue-200/50 bg-gradient-to-r from-blue-50 to-blue-100 text-blue-600 shadow-md"
+                        : "text-gray-700 hover:bg-blue-50/60 hover:text-blue-600",
                     )}
-                    style={{ 
-                      animationDelay: `${index * 50}ms`,
-                      animation: isMobileMenuOpen ? 'slideInFromRight 0.3s ease-out forwards' : 'none'
-                    }}
                   >
-                    {/* Icon */}
-                    <div className={cn(
-                      "flex items-center justify-center w-8 h-8 rounded-lg smooth-transition",
-                      isActive(item.href)
-                        ? "bg-blue-600 text-white shadow-lg"
-                        : "bg-gray-100 text-gray-500 group-hover:bg-blue-100 group-hover:text-blue-600"
-                    )}>
-                      {item.icon ? <item.icon className="w-4 h-4" /> : <div className="w-2 h-2 bg-current rounded-full" />}
+                    <div
+                      className={cn(
+                        "flex h-8 w-8 items-center justify-center rounded-lg",
+                        isActive(item.href)
+                          ? "bg-blue-600 text-white shadow-lg"
+                          : "bg-gray-100 text-gray-500 group-hover:bg-blue-100 group-hover:text-blue-600",
+                      )}
+                    >
+                      {item.icon ? (
+                        <item.icon className="h-4 w-4" />
+                      ) : (
+                        <div className="h-2 w-2 rounded-full bg-current" />
+                      )}
                     </div>
-                    
-                    {/* Label */}
                     <span className="flex-1">{item.label}</span>
-
-                    {/* Active Indicator is removed */}
-                    {/* {isActive(item.href) && (
-                      <div className="w-2 h-2 bg-blue-600 rounded-full animate-pulse"></div>
-                    )} */}
-                    
-                    {/* Hover Arrow */}
-                    <div className={cn(
-                      "opacity-0 group-hover:opacity-100 smooth-transition",
-                      "text-blue-600 transform group-hover:translate-x-1"
-                    )}>
+                    <span className="text-blue-600 opacity-0 transition-opacity group-hover:opacity-100">
                       →
-                    </div>
+                    </span>
                   </Link>
                 ))}
-              </div>
-              
-              {/* Divider */}
-              <div className="mx-6 border-t border-gray-100"></div>
-              
-              {/* User Status Section */}
-              <div className="px-6 py-4">
-                <div className="flex items-center justify-between p-4 bg-gradient-to-r from-yellow-50 to-amber-50 rounded-xl border border-yellow-100/50 mb-4">
-                  <div className="flex items-center space-x-3">
-                    <div className="flex items-center space-x-2">
-                      <div className="w-3 h-3 bg-yellow-400 rounded-full animate-pulse shadow-lg"></div>
-                      <span className="text-sm font-semibold text-yellow-800">2,500+ Points</span>
+              </nav>
+
+              <div className="border-t border-gray-100 p-4">
+                {email ? (
+                  <div className="space-y-3">
+                    <div className="flex min-w-0 items-center gap-2 text-sm text-gray-600">
+                      <User className="h-4 w-4 shrink-0 text-gray-400" />
+                      <span className="truncate" title={email}>
+                        {email}
+                      </span>
                     </div>
+                    <Button
+                      variant="outline"
+                      className="w-full rounded-xl"
+                      onClick={signOut}
+                      disabled={isSigningOut}
+                    >
+                      {isSigningOut ? "Signing out…" : "Sign out"}
+                    </Button>
                   </div>
-                  <div className="flex items-center space-x-2">
-                    <span className="text-xs font-bold text-yellow-600 bg-yellow-200 px-3 py-1 rounded-full shadow-sm">
-                      GOLD MEMBER
-                    </span>
+                ) : (
+                  <div className="space-y-2">
+                    <Button asChild className="w-full rounded-xl bg-blue-600 text-white hover:bg-blue-700">
+                      <Link href="/auth?mode=signup" onClick={closeMenu}>
+                        Create a free account
+                      </Link>
+                    </Button>
+                    <Button asChild variant="outline" className="w-full rounded-xl">
+                      <Link href="/auth" onClick={closeMenu}>
+                        Sign in
+                      </Link>
+                    </Button>
                   </div>
-                </div>
-                
-                {/* Action Buttons */}
-                <div className="space-y-2">
-                  <Button 
-                    variant="outline" 
-                    className="w-full bg-white/80 backdrop-blur-sm text-gray-700 border-gray-200 hover:bg-blue-50 hover:border-blue-300 hover:text-blue-700 transition-all duration-200 rounded-xl h-12 font-medium"
-                    onClick={() => setIsMobileMenuOpen(false)}
-                  >
-                    Sign In
-                  </Button>
-                  <Button 
-                    variant="ghost" 
-                    size="sm"
-                    className="w-full text-gray-500 hover:text-gray-700 transition-colors duration-200"
-                    onClick={() => setIsMobileMenuOpen(false)}
-                  >
-                    Close Menu
-                  </Button>
-                </div>
+                )}
               </div>
             </div>
           </>
         )}
       </div>
     </header>
-  )
-}
-
-function HeaderFallback() {
-  return (
-    <header className="border-b border-gray-100 bg-white/95 backdrop-blur-lg sticky top-0 z-50 shadow-sm">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16">
-          <Link href="/" className="flex items-center space-x-2">
-            <div className="w-8 h-8 bg-gradient-to-br from-blue-600 to-blue-700 rounded-xl flex items-center justify-center shadow-lg">
-              <Shield className="w-5 h-5 text-white" />
-            </div>
-            <div className="hidden sm:block">
-              <h1 className="text-lg font-bold text-gray-900">TrustLens</h1>
-              <p className="text-xs text-gray-500 -mt-1">by Walmart</p>
-            </div>
-            <div className="sm:hidden">
-              <h1 className="text-lg font-bold text-gray-900">TrustLens</h1>
-            </div>
-          </Link>
-
-          {/* Simplified navigation without active states */}
-          <nav className="hidden lg:flex items-center space-x-1">
-            <Link href="/" className="px-4 py-2 rounded-xl text-sm font-medium text-gray-600 hover:text-blue-600 hover:bg-blue-50/50 transition-all duration-200">
-              Home
-            </Link>
-            <Link
-              href="/scanner"
-              className="px-4 py-2 rounded-xl text-sm font-medium text-gray-600 hover:text-blue-600 hover:bg-blue-50/50 transition-all duration-200 flex items-center space-x-2"
-            >
-              <Scan className="w-4 h-4" />
-              <span>Scanner</span>
-            </Link>
-            <Link
-              href="/assistant"
-              className="px-4 py-2 rounded-xl text-sm font-medium text-gray-600 hover:text-blue-600 hover:bg-blue-50/50 transition-all duration-200 flex items-center space-x-2"
-            >
-              <MessageCircle className="w-4 h-4" />
-              <span>AI Assistant</span>
-            </Link>
-            <Link
-              href="/sustainability"
-              className="px-4 py-2 rounded-xl text-sm font-medium text-gray-600 hover:text-blue-600 hover:bg-blue-50/50 transition-all duration-200 flex items-center space-x-2"
-            >
-              <Leaf className="w-4 h-4" />
-              <span>Eco Hub</span>
-            </Link>
-            <Link
-              href="/social"
-              className="px-4 py-2 rounded-xl text-sm font-medium text-gray-600 hover:text-blue-600 hover:bg-blue-50/50 transition-all duration-200 flex items-center space-x-2"
-            >
-              <Users className="w-4 h-4" />
-              <span>Community</span>
-            </Link>
-            <Link
-              href="/achievements"
-              className="px-4 py-2 rounded-xl text-sm font-medium text-gray-600 hover:text-blue-600 hover:bg-blue-50/50 transition-all duration-200 flex items-center space-x-2"
-            >
-              <Trophy className="w-4 h-4" />
-              <span>Achievements</span>
-            </Link>
-          </nav>
-
-          <div className="hidden lg:flex items-center space-x-4">
-            <div className="flex items-center space-x-2 px-3 py-1.5 bg-gradient-to-r from-yellow-50 to-yellow-100 rounded-full">
-              <div className="w-2 h-2 bg-yellow-400 rounded-full"></div>
-              <span className="text-sm font-medium text-yellow-700">2,500+ Points</span>
-              <span className="text-xs font-bold text-yellow-600 bg-yellow-200 px-2 py-0.5 rounded-full">GOLD</span>
-            </div>
-            <Button variant="outline" size="sm" className="bg-white/80 backdrop-blur-sm text-gray-700 border-gray-200 hover:bg-gray-50">
-              Sign In
-            </Button>
-          </div>
-
-          {/* Mobile Menu Button */}
-          <div className="lg:hidden">
-            <Button variant="ghost" size="sm" className="p-2" disabled>
-              <Menu className="w-5 h-5 text-gray-400" />
-            </Button>
-          </div>
-        </div>
-      </div>
-    </header>
-  )
-}
-
-export function Header() {
-  return (
-    <Suspense fallback={<HeaderFallback />}>
-      <HeaderContent />
-    </Suspense>
   )
 }

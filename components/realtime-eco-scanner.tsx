@@ -23,7 +23,7 @@ import {
   Loader2
 } from "lucide-react"
 
-interface RealTimeEcoResult {
+export interface RealTimeEcoResult {
   itemName: string
   category: 'donate' | 'recycle' | 'waste' | 'reuse' | 'hazardous' | 'unknown'
   condition: 'excellent' | 'good' | 'fair' | 'poor' | 'hazardous' | 'unclear'
@@ -56,7 +56,6 @@ export function RealtimeEcoScanner({ onResult, className = "" }: RealtimeEcoScan
   // Start camera
   const startCamera = useCallback(async () => {
     try {
-      setCameraError(null)
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: 'environment', // Back camera on mobile
@@ -188,6 +187,8 @@ export function RealtimeEcoScanner({ onResult, className = "" }: RealtimeEcoScan
 
   // Initialize camera on mount
   useEffect(() => {
+    // Starting the camera is an external sync; state changes happen after it resolves.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     startCamera()
     return () => {
       stopCamera()

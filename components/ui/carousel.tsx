@@ -111,6 +111,8 @@ const Carousel = React.forwardRef<
         return
       }
 
+      // The effect subscribes to the carousel API and syncs the selected index.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       onSelect(api)
       api.on("reInit", onSelect)
       api.on("select", onSelect)

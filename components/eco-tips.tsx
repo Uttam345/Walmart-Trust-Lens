@@ -5,18 +5,18 @@ export function EcoTips() {
   const tips = [
     {
       icon: Leaf,
-      title: "Choose Organic",
-      description: "Look for FSAAI Organic certified products to reduce pesticide impact.",
+      title: "Check the label",
+      description: "Look for a clear organic or material label before you choose.",
     },
     {
       icon: Recycle,
-      title: "Buy Recycled",
+      title: "Buy recycled",
       description: "Products made from recycled materials help reduce waste.",
     },
     {
       icon: Droplets,
-      title: "Water Efficient",
-      description: "Select WaterSense labeled products to conserve water.",
+      title: "Save water",
+      description: "Choose items with a water-saving label or a refill option.",
     },
   ]
 
