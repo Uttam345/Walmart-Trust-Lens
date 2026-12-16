@@ -1,6 +1,6 @@
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Home, Search, Scan, Users } from "lucide-react"
 
 export default function NotFound() {
@@ -11,7 +11,7 @@ export default function NotFound() {
           <div className="w-16 h-16 bg-blue-100 rounded-full flex items-center justify-center mx-auto mb-4">
             <Search className="w-8 h-8 text-blue-600" />
           </div>
-          <CardTitle className="text-2xl font-bold text-gray-900">Page Not Found</CardTitle>
+          <h1 className="text-2xl font-bold text-gray-900">Page not found</h1>
         </CardHeader>
         <CardContent className="text-center space-y-4">
           <p className="text-gray-600">
@@ -23,7 +23,7 @@ export default function NotFound() {
             <Button asChild className="w-full bg-blue-600 hover:bg-blue-700">
               <Link href="/">
                 <Home className="w-4 h-4 mr-2" />
-                Go to Homepage
+                Go to home page
               </Link>
             </Button>
 
@@ -37,7 +37,7 @@ export default function NotFound() {
             <Button asChild variant="outline" className="w-full">
               <Link href="/social">
                 <Users className="w-4 h-4 mr-2" />
-                Open Community
+                Open community
               </Link>
             </Button>
           </div>

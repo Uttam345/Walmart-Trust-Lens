@@ -25,7 +25,7 @@ export function EcoTips() {
       <CardHeader>
         <CardTitle className="flex items-center space-x-2">
           <Lightbulb className="w-5 h-5 text-yellow-600" />
-          <span>Eco Tips</span>
+          <span>Eco tips</span>
         </CardTitle>
       </CardHeader>
       <CardContent>

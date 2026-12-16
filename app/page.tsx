@@ -3,7 +3,6 @@ import { HowItWorks } from "@/components/how-it-works"
 import { Features } from "@/components/features"
 import { CTA } from "@/components/cta"
 import { Footer } from "@/components/footer"
-import { Analytics } from "@vercel/analytics/next"
 
 export default function Home() {
   return (
@@ -13,7 +12,6 @@ export default function Home() {
       <Features />
       <CTA />
       <Footer />
-      <Analytics />
     </div>
   )
 }

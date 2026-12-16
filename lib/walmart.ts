@@ -73,7 +73,11 @@ export async function lookupWalmartProduct(barcode: string): Promise<Product | n
     url.searchParams.set('publisherId', process.env.WALMART_PUBLISHER_ID)
   }
 
-  const response = await fetch(url, { headers: walmartAuthHeaders(), cache: 'no-store' })
+  const response = await fetch(url, {
+    headers: walmartAuthHeaders(),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(15_000),
+  })
   if (!response.ok) {
     throw new Error(`Walmart lookup failed with status ${response.status}`)
   }

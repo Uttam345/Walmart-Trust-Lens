@@ -17,7 +17,7 @@ export function Header() {
   const [isSigningOut, setIsSigningOut] = useState(false)
 
   const readSession = useCallback(() => {
-    fetch("/api/auth/me")
+    fetch("/api/auth/me", { cache: "no-store" })
       .then((response) => response.json())
       .then((data) => setEmail(data.user?.email ?? null))
       .catch(() => setEmail(null))
@@ -45,6 +45,7 @@ export function Header() {
       await fetch("/api/auth/signout", { method: "POST" })
       setEmail(null)
       setMenuPath(null)
+      window.dispatchEvent(new Event("trustlens:auth-changed"))
       router.refresh()
     } finally {
       setIsSigningOut(false)
@@ -57,8 +58,8 @@ export function Header() {
   const navigationItems = [
     { href: "/", label: "Home", icon: null },
     { href: "/scanner", label: "Scanner", icon: Scan },
-    { href: "/assistant", label: "AI Assistant", icon: MessageCircle },
-    { href: "/sustainability", label: "Eco Guidance", icon: Leaf },
+    { href: "/assistant", label: "AI assistant", icon: MessageCircle },
+    { href: "/sustainability", label: "Eco guidance", icon: Leaf },
     { href: "/social", label: "Community", icon: Users },
     { href: "/achievements", label: "Achievements", icon: Trophy },
   ]
@@ -73,10 +74,10 @@ export function Header() {
               <Shield className="h-5 w-5 text-white" />
             </div>
             <div className="hidden sm:block">
-              <h1 className="text-lg font-bold leading-tight text-gray-900">TrustLens</h1>
-              <p className="-mt-1 text-xs text-gray-500">by Walmart</p>
+              <span className="block text-lg font-bold leading-tight text-gray-900">TrustLens</span>
+              <span className="-mt-1 block text-xs text-gray-500">by Walmart</span>
             </div>
-            <h1 className="text-lg font-bold text-gray-900 sm:hidden">TrustLens</h1>
+            <span className="text-lg font-bold text-gray-900 sm:hidden">TrustLens</span>
           </Link>
 
           {/* Desktop navigation */}

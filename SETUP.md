@@ -29,14 +29,14 @@ GROQ_API_KEY=your_actual_api_key_here
 ### 3. MongoDB
 
 1. Create a free cluster at [MongoDB Atlas](https://www.mongodb.com/cloud/atlas)
-2. Create a database user and allow your IP address
+2. Create a database user and allow your IP address. For a hosted server, also add the host's outbound addresses to the Atlas IP access list.
 3. Copy the connection string into `.env.local`:
 
 ```bash
 MONGODB_URI=mongodb+srv://user:password@cluster.mongodb.net/?retryWrites=true&w=majority
 ```
 
-The app makes the `users`, `sessions` and `products` collections itself. It also makes the indexes: a unique email, a session expiry index, and a unique product barcode.
+The app makes the `users`, `sessions`, `products` and `scans` collections itself. It also makes the indexes: a unique email, a unique session token hash, a session expiry index, a unique product barcode, and one scan row per account and barcode.
 
 ### 4. Walmart Affiliate API
 
@@ -51,22 +51,44 @@ WALMART_PRIVATE_KEY=-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----
 
 Every lookup found on Walmart is saved to MongoDB, so the next lookup for that barcode is a database read.
 
-### 5. Restart Development Server
+### 5. Optional: barcode lookup service
 
-After updating the environment variables:
+After MongoDB and Walmart, the barcode route can ask barcodelookup.com. Add the key to `.env.local`:
 
 ```bash
-npm run dev
+BARCODE_API_KEY=your_barcode_api_key
 ```
 
-## Fallback Mode
+### 6. Public URL
+
+For production, set the public address so links and page metadata use it:
+
+```bash
+NEXT_PUBLIC_APP_URL=https://your-domain.example
+```
+
+### 7. Restart the server
+
+Restart `npm run dev` after you change `.env.local`.
+
+## Production and redeployment checklist
+
+1. Put the same variable names in your host's production environment settings. Do not upload `.env.local`.
+2. Allow the host in MongoDB Atlas (IP access list or private network).
+3. Serve the site over HTTPS. The session cookie is `Secure` in production, and the camera needs HTTPS.
+4. Run `npm run build` and `npm start`, or connect the repo to Vercel or Cloudflare Workers (OpenNext).
+5. Open `https://your-domain.example/api/health`. Each service should show `configured` and `status` should be `healthy`.
+6. Create an account, sign in, scan a known barcode, send a chat message and sign out.
+
+Rate limits are kept in server memory, so they count per instance. Shared data (accounts, sessions, scan history, product cache) is in MongoDB.
+
+## Fallback mode
 
 If a key is not configured, the application still runs:
-- Chat uses the other provider, then canned replies
-- The scanner answers 503 for image scans and "not found" for lookups
-- The sign-in page says that accounts are not available yet
-
-The application will continue to work but with reduced AI capabilities.
+- Chat uses the other AI provider, then a basic canned reply that the UI labels as such
+- Image scans answer 503 with a clear message
+- Barcode lookups check MongoDB and Walmart; if neither has the product, they answer 404
+- Accounts answer 503 when `MONGODB_URI` is missing, and the auth page shows the error
 
 ## Troubleshooting
 
@@ -80,17 +102,12 @@ The application will continue to work but with reduced AI capabilities.
 - Check the browser console for detailed error messages
 - Ensure you have an active internet connection
 
-## Features Available
+## What each key enables
 
-With proper configuration:
-- ✅ Full AI-powered chat assistance
-- ✅ Product recommendations
-- ✅ Price comparisons
-- ✅ Sustainability advice
-- ✅ Smart shopping guidance
-
-In fallback mode:
-- ✅ Basic shopping assistance
-- ✅ Predefined helpful responses
-- ❌ Limited personalized recommendations
-- ❌ Reduced AI capabilities
+| Key | Feature | Without it |
+| --- | --- | --- |
+| `MONGODB_URI` | Accounts, sessions, scan history, product cache | Auth, scan history and barcode lookups are unavailable |
+| `GROQ_API_KEY` | Assistant chat replies | Chat uses Gemini, then a labelled basic reply |
+| `GEMINI_API_KEY` | Eco scanner image analysis and chat fallback | Eco scanner answers 503 |
+| `WALMART_CONSUMER_ID` + `WALMART_PRIVATE_KEY` | Walmart product lookups | Lookups use the product cache, then the barcode service, then 404 |
+| `BARCODE_API_KEY` | Barcode Lookup service | Lookups use only the product cache and Walmart |

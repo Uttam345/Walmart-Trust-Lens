@@ -10,7 +10,7 @@ export function useSessionEmail(): string | null {
     let active = true
 
     const read = () => {
-      fetch("/api/auth/me")
+      fetch("/api/auth/me", { cache: "no-store" })
         .then((response) => response.json())
         .then((data) => {
           if (active) setEmail(data.user?.email ?? null)

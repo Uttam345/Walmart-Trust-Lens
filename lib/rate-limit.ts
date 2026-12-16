@@ -42,7 +42,17 @@ export function rateLimit(key: string, { max, windowMs }: Limit): LimitResult {
   return { ok: true, retryAfterSeconds: 0 }
 }
 
-/** The caller's address as the proxy reports it. Falls back to one shared bucket. */
+/** The caller's address as the hosting proxy reports it. Falls back to one shared bucket. */
 export function clientIp(request: Request): string {
-  return request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
+  const headers = request.headers
+  const cf = headers.get('cf-connecting-ip')?.trim()
+  if (cf) return cf
+
+  const forwarded = headers.get('x-forwarded-for')?.split(',')[0]?.trim()
+  if (forwarded) return forwarded
+
+  const real = headers.get('x-real-ip')?.trim()
+  if (real) return real
+
+  return 'unknown'
 }

@@ -3,8 +3,8 @@ import { Shield } from "lucide-react"
 
 const links = [
   { href: "/scanner", label: "Scanner" },
-  { href: "/assistant", label: "AI Assistant" },
-  { href: "/sustainability", label: "Eco Guidance" },
+  { href: "/assistant", label: "AI assistant" },
+  { href: "/sustainability", label: "Eco guidance" },
   { href: "/social", label: "Community" },
   { href: "/achievements", label: "Achievements" },
 ]

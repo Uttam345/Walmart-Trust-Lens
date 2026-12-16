@@ -32,11 +32,19 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Enter your email and password' }, { status: 400 })
   }
 
+  const email = normalizeEmail(parsed.data.email)
+  // A second limit per email slows guessing from many addresses.
+  const emailLimit = rateLimit(`signin:email:${email}`, { max: 10, windowMs: 15 * 60_000 })
+  if (!emailLimit.ok) {
+    return NextResponse.json(
+      { error: 'Too many sign-in attempts. Wait a few minutes and try again.' },
+      { status: 429, headers: { 'Retry-After': String(emailLimit.retryAfterSeconds) } },
+    )
+  }
+
   try {
     const db = await getDb()
-    const user = await db
-      .collection<UserDoc>('users')
-      .findOne({ email: normalizeEmail(parsed.data.email) })
+    const user = await db.collection<UserDoc>('users').findOne({ email })
 
     // The same message and the same work for a wrong email and a wrong password,
     // so the reply does not reveal which accounts exist.

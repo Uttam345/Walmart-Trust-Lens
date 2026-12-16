@@ -1,13 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { ObjectId } from 'mongodb'
 import { currentUser } from '@/lib/auth'
-import { findProductByBarcode, productsAvailable, saveProduct } from '@/lib/products'
+import { findProductByBarcode, productsAvailable, saveProduct, type Product } from '@/lib/products'
 import { isWalmartConfigured, lookupWalmartProduct } from '@/lib/walmart'
 import { recordScan } from '@/lib/scans'
 import { clientIp, rateLimit } from '@/lib/rate-limit'
 
 // UPC and EAN codes are digits, up to 14 of them. A few formats add a letter or a dash.
 const BARCODE_PATTERN = /^[0-9A-Za-z-]{4,32}$/
+
+function priceText(value: unknown): string {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return `$${value.toFixed(2)}`
+  }
+  if (typeof value === 'string' && value.trim()) {
+    return value.trim()
+  }
+  return 'Price not available'
+}
 
 /**
  * Product lookup, in order of trust:
@@ -22,6 +32,10 @@ export async function GET(request: NextRequest) {
   const user = await currentUser()
   if (!user) {
     return NextResponse.json({ error: 'Sign in to look up a barcode' }, { status: 401 })
+  }
+
+  if (!ObjectId.isValid(user.id)) {
+    return NextResponse.json({ error: 'Sign in again to look up a barcode' }, { status: 401 })
   }
 
   const limit = rateLimit(`barcode:${user.id}:${clientIp(request)}`, { max: 30, windowMs: 60_000 })
@@ -45,7 +59,7 @@ export async function GET(request: NextRequest) {
 
   const userId = new ObjectId(user.id)
 
-  async function found<T extends { barcode: string; name: string; price?: string }>(product: T) {
+  async function found(product: Product) {
     // A failed history write must not hide the product from the shopper.
     await recordScan(userId, {
       barcode: product.barcode,
@@ -87,7 +101,7 @@ export async function GET(request: NextRequest) {
     try {
       const response = await fetch(
         `https://api.barcodelookup.com/v3/products?barcode=${encodeURIComponent(barcode)}&formatted=y&key=${encodeURIComponent(apiKey)}`,
-        { cache: 'no-store' },
+        { cache: 'no-store', signal: AbortSignal.timeout(15_000) },
       )
 
       if (!response.ok) {
@@ -95,19 +109,25 @@ export async function GET(request: NextRequest) {
       }
 
       const data = await response.json()
-      const product = data.products?.[0]
+      const item = data.products?.[0]
 
-      if (product) {
-        return found({
-          barcode: product.barcode_number || barcode,
-          name: product.title || 'Product name not available',
-          price: product.stores?.[0]?.store_price || 'Price not available',
-          image: product.images?.[0] || '/placeholder.svg?height=120&width=120',
-          brand: product.brand || 'Brand not listed',
-          category: product.category || 'General',
-          description: product.description || '',
+      if (item) {
+        const product: Product = {
+          barcode: item.barcode_number || barcode,
+          name: item.title || 'Product name not available',
+          price: priceText(item.stores?.[0]?.store_price),
+          image: item.images?.[0] || '/placeholder.svg?height=120&width=120',
+          brand: item.brand || 'Brand not listed',
+          category: item.category || 'General',
+          description: item.description || '',
           source: 'barcode-service',
-        })
+          updatedAt: new Date(),
+        }
+
+        if (productsAvailable()) {
+          await saveProduct(product).catch((error) => console.error('Product cache write failed:', error))
+        }
+        return found(product)
       }
     } catch (error) {
       console.error('Barcode lookup error:', error)

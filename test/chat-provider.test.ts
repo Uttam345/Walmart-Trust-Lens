@@ -15,14 +15,14 @@ vi.mock('@/lib/auth', () => ({
 }))
 
 vi.mock('@/lib/gemini', () => ({
-  CHAT_MODEL: 'gemini-chat-model',
-  VISION_MODEL: 'gemini-vision-model',
+  chatModel: () => 'gemini-chat-model',
+  visionModel: () => 'gemini-vision-model',
   isGeminiConfigured: mocks.isGeminiConfigured,
   sendChatMessage: mocks.sendChatMessage,
 }))
 
 vi.mock('@/lib/groq', () => ({
-  GROQ_MODEL: 'groq-model',
+  groqModel: () => 'groq-model',
   isGroqConfigured: mocks.isGroqConfigured,
   sendGroqMessage: mocks.sendGroqMessage,
 }))

@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { CHAT_MODEL, isGeminiConfigured, sendChatMessage, type ChatTurn } from '@/lib/gemini'
-import { GROQ_MODEL, isGroqConfigured, sendGroqMessage } from '@/lib/groq'
+import { chatModel, isGeminiConfigured, sendChatMessage, type ChatTurn } from '@/lib/gemini'
+import { groqModel, isGroqConfigured, sendGroqMessage } from '@/lib/groq'
 import { clientIp, rateLimit } from '@/lib/rate-limit'
 import { currentUser } from '@/lib/auth'
 
 // One chat turn can cost money, so a caller may send at most this many per minute.
 const MAX_MESSAGES_PER_TURN = 20
 const MAX_MESSAGE_CHARS = 4000
+const MAX_TOTAL_CHARS = 12_000
 const MAX_CONTEXT_CHARS = 2000
 
 // Fallback responses for common shopping queries
@@ -44,48 +45,32 @@ const fallbackResponses = {
 
 function getFallbackResponse(userMessage: string): string {
   const message = userMessage.toLowerCase()
-  
-  // Greetings
+
   if (/^(hi|hello|hey|good morning|good afternoon|good evening)/.test(message)) {
     return fallbackResponses.greeting[Math.floor(Math.random() * fallbackResponses.greeting.length)]
   }
-  
-  // Help requests
   if (/help|what can you do|how can you help|capabilities/.test(message)) {
     return fallbackResponses.help[Math.floor(Math.random() * fallbackResponses.help.length)]
   }
-  
-  // Electronics
   if (/phone|laptop|computer|tv|electronics|gaming|console|tablet|smartphone/.test(message)) {
-    return fallbackResponses.electronics[Math.floor(Math.random() * fallbackResponses.electronics.length)]
+    return fallbackResponses.electronics[0]
   }
-  
-  // Groceries
   if (/food|grocery|groceries|milk|bread|fruit|vegetable|meat|dairy|organic/.test(message)) {
-    return fallbackResponses.groceries[Math.floor(Math.random() * fallbackResponses.groceries.length)]
+    return fallbackResponses.groceries[0]
   }
-  
-  // Clothing
   if (/clothes|clothing|shirt|pants|dress|shoes|jacket|apparel|fashion/.test(message)) {
-    return fallbackResponses.clothing[Math.floor(Math.random() * fallbackResponses.clothing.length)]
+    return fallbackResponses.clothing[0]
   }
-  
-  // Budget-related
   if (/cheap|budget|affordable|deal|discount|save|money|price/.test(message)) {
-    return fallbackResponses.budget[Math.floor(Math.random() * fallbackResponses.budget.length)]
+    return fallbackResponses.budget[0]
   }
-  
-  // Sustainability
-  if (/sustainable|eco|environment|green|organic|eco-friendly|carbon/.test(message)) {
-    return fallbackResponses.sustainability[Math.floor(Math.random() * fallbackResponses.sustainability.length)]
+  if (/sustainable|eco|environment|green|ecofriendly|carbon/.test(message)) {
+    return fallbackResponses.sustainability[0]
   }
-  
-  // Product searches
   if (/looking for|need|want|find|search|buy|purchase|shopping/.test(message)) {
     return fallbackResponses.products[Math.floor(Math.random() * fallbackResponses.products.length)]
   }
-  
-  // Default response
+
   return "I'm currently running in basic mode with limited AI features, but I can still help with your shopping needs! Tell me what you're looking for - whether it's electronics, groceries, clothing, or anything else - and I'll do my best to assist you with product information and recommendations."
 }
 
@@ -109,6 +94,49 @@ function selectProvider(requested: unknown): Provider | null {
   return isGeminiConfigured() ? 'gemini' : null
 }
 
+interface IncomingMessage {
+  type: 'user' | 'bot'
+  content: string
+}
+
+interface ChatRequest {
+  messages: IncomingMessage[]
+  context?: unknown
+  provider?: unknown
+}
+
+/** Checks the whole conversation, not only the last turn, so a long body cannot grow the prompt. */
+function readRequest(body: unknown): ChatRequest | string {
+  if (!body || typeof body !== 'object') return 'Send a JSON object with a messages list'
+
+  const raw = body as { messages?: unknown; context?: unknown; provider?: unknown }
+  if (!Array.isArray(raw.messages) || raw.messages.length === 0) return 'No messages provided'
+  if (raw.messages.length > MAX_MESSAGES_PER_TURN) return 'Send at most 20 messages'
+
+  const messages: IncomingMessage[] = []
+  let totalChars = 0
+
+  for (const item of raw.messages) {
+    if (!item || typeof item !== 'object') return 'Each message must be an object'
+    const { type, content } = item as { type?: unknown; content?: unknown }
+    if (type !== 'user' && type !== 'bot') return 'Each message needs type "user" or "bot"'
+    if (typeof content !== 'string') return 'Each message needs text content'
+    if (content.length > MAX_MESSAGE_CHARS) return 'Message is too long'
+    totalChars += content.length
+    messages.push({ type, content })
+  }
+
+  if (totalChars > MAX_TOTAL_CHARS) {
+    return 'Conversation is too long. Clear the chat and try again.'
+  }
+
+  const last = messages[messages.length - 1]
+  if (last.type !== 'user') return 'The last message must come from the user'
+  if (!last.content.trim()) return 'Type a message first'
+
+  return { messages, context: raw.context, provider: raw.provider }
+}
+
 export async function POST(request: NextRequest) {
   // Only a signed-in user may spend the AI keys.
   const user = await currentUser()
@@ -124,61 +152,47 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  type IncomingMessage = { type?: unknown; content?: string }
-  type ChatRequest = { messages?: IncomingMessage[]; context?: unknown; provider?: unknown }
+  let body: unknown
+  try {
+    body = await request.json()
+  } catch {
+    return NextResponse.json({ error: 'Send a valid JSON body' }, { status: 400 })
+  }
 
-  let requestData: ChatRequest | undefined
+  const parsed = readRequest(body)
+  if (typeof parsed === 'string') {
+    return NextResponse.json({ error: parsed }, { status: 400 })
+  }
+
+  const { messages, context } = parsed
+  const latestMessage = messages[messages.length - 1]
 
   try {
-    // Parse request data first and store it
-    const parsed = (await request.json()) as ChatRequest
-    requestData = parsed
-    const { messages, context } = parsed
-    const requestMessages = messages || []
-    const provider = selectProvider(requestData.provider)
-
-    // Keep the payload small: a long history or a huge message is not a chat.
-    if (!Array.isArray(requestMessages) || requestMessages.length > MAX_MESSAGES_PER_TURN) {
-      return NextResponse.json({ error: 'Send at most 20 messages' }, { status: 400 })
-    }
-
-    const lastTurn = requestMessages[requestMessages.length - 1]
-    if (lastTurn && (typeof lastTurn.content !== 'string' || lastTurn.content.length > MAX_MESSAGE_CHARS)) {
-      return NextResponse.json({ error: 'Message is too long' }, { status: 400 })
-    }
+    const provider = selectProvider(parsed.provider)
 
     // No provider key is set, so answer with a canned reply instead of failing.
     if (!provider) {
       console.warn('No AI provider key is configured, using fallback mode')
-      
-      const lastUserMessage = requestMessages.filter((m: IncomingMessage) => m.type === 'user').pop()
-      const userMessageContent = lastUserMessage?.content || ''
-      
-      const fallbackResponse = getFallbackResponse(userMessageContent)
-      
       return NextResponse.json({
         success: true,
-        message: fallbackResponse,
+        message: getFallbackResponse(latestMessage.content),
         fallback: true,
         model: 'fallback',
         error: 'API key not configured',
       })
     }
 
-    if (!requestMessages.length) {
-      return NextResponse.json(
-        { error: 'No messages provided' },
-        { status: 400 }
-      )
+    let contextText = 'General shopping assistance'
+    try {
+      contextText = context ? JSON.stringify(context).slice(0, MAX_CONTEXT_CHARS) : contextText
+    } catch {
+      contextText = 'General shopping assistance'
     }
-
-    // System prompt for TrustLens AI
-    const contextText = context ? JSON.stringify(context).slice(0, MAX_CONTEXT_CHARS) : 'General shopping assistance'
 
     const systemPrompt = `You are TrustLens AI, Walmart's trusted shopping assistant. You help customers make informed purchasing decisions by:
 
 1. **Product Analysis**: Analyze products for quality, value, and trustworthiness
-2. **Price Comparison**: Help find the best deals and value propositions  
+2. **Price Comparison**: Help find the best deals and value propositions
 3. **Safety & Reviews**: Highlight safety concerns and authentic customer feedback
 4. **Sustainability**: Provide eco-friendly and sustainable product alternatives
 5. **Personalized Recommendations**: Suggest products based on user preferences and needs
@@ -198,12 +212,10 @@ Guidelines:
 
 Respond as a knowledgeable, trustworthy shopping assistant.`
 
-    const priorMessages = requestMessages.slice(0, -1)
-    const firstUserTurn = priorMessages.findIndex((msg: IncomingMessage) => msg.type === 'user')
-    const latestMessage = requestMessages[requestMessages.length - 1]
-
+    const priorMessages = messages.slice(0, -1)
+    const firstUserTurn = priorMessages.findIndex((msg) => msg.type === 'user')
     const history = (firstUserTurn === -1 ? [] : priorMessages.slice(firstUserTurn)).map(
-      (msg: IncomingMessage): ChatTurn => ({ role: msg.type === 'user' ? 'user' : 'model', text: msg.content ?? '' }),
+      (msg): ChatTurn => ({ role: msg.type === 'user' ? 'user' : 'model', text: msg.content }),
     )
 
     // Groq writes the chat reply. Gemini is used when Groq is not configured.
@@ -212,51 +224,33 @@ Respond as a knowledgeable, trustworthy shopping assistant.`
         ? await sendGroqMessage({
             systemInstruction: systemPrompt,
             history,
-            message: latestMessage.content ?? '',
+            message: latestMessage.content,
           })
         : await sendChatMessage({
             systemInstruction: systemPrompt,
             history,
-            message: latestMessage.content ?? '',
+            message: latestMessage.content,
           })
 
     return NextResponse.json({
       success: true,
       message: aiResponse,
       provider,
-      model: provider === 'groq' ? GROQ_MODEL : CHAT_MODEL,
+      model: provider === 'groq' ? groqModel() : chatModel(),
       timestamp: new Date().toISOString(),
     })
-
   } catch (error) {
     console.error('Chat API Error:', error)
-    
-    // Get the last user message for fallback response from stored request data
-    let userMessageContent = ''
-    try {
-      if (requestData?.messages) {
-        const lastUserMessage = requestData.messages.filter((m: IncomingMessage) => m.type === 'user').pop()
-        userMessageContent = lastUserMessage?.content || ''
-      }
-    } catch (parseError) {
-      console.warn('Could not extract user message for fallback:', parseError)
-    }
-    
-    // Check for specific quota/rate limit errors
+
     const errorMessage = error instanceof Error ? error.message : 'Unknown error'
-    let fallbackMessage = ''
-    
-    if (errorMessage.includes('429') || errorMessage.includes('quota') || errorMessage.includes('rate limit')) {
-      fallbackMessage = "I'm experiencing high demand right now and have hit API rate limits. Let me help you with some basic shopping guidance instead! " + getFallbackResponse(userMessageContent)
-    } else {
-      fallbackMessage = getFallbackResponse(userMessageContent)
-    }
-    
+    const busy = errorMessage.includes('429') || errorMessage.includes('quota') || errorMessage.includes('rate limit')
+
     return NextResponse.json({
       success: true,
-      message: fallbackMessage,
+      message: getFallbackResponse(latestMessage.content),
       fallback: true,
       model: 'fallback',
+      error: busy ? 'AI service is busy right now' : 'AI service is not available right now',
     })
   }
 }
@@ -266,8 +260,8 @@ export async function GET() {
     status: 'TrustLens AI Chat API is running',
     timestamp: new Date().toISOString(),
     providers: {
-      gemini: { model: CHAT_MODEL, configured: isGeminiConfigured() },
-      groq: { model: GROQ_MODEL, configured: isGroqConfigured() },
+      gemini: { model: chatModel(), configured: isGeminiConfigured() },
+      groq: { model: groqModel(), configured: isGroqConfigured() },
     },
   })
 }

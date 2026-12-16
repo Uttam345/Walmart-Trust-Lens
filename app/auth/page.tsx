@@ -16,7 +16,9 @@ const points = [
 
 /** Only a path on this site is accepted for the redirect. */
 function safeNext(value?: string): string {
-  return value && value.startsWith("/") && !value.startsWith("//") ? value : "/scanner"
+  if (!value || !value.startsWith("/") || value.startsWith("//")) return "/scanner"
+  if (value.includes("\\") || /[\u0000-\u001f\s]/.test(value)) return "/scanner"
+  return value
 }
 
 export default async function AuthPage({

@@ -9,7 +9,12 @@ const state = globalThis as unknown as {
   mongoIndexes?: Promise<void>
 }
 
-const DB_NAME = process.env.MONGODB_DB ?? 'trustlens'
+const DEFAULT_DB = 'trustlens'
+
+/** Read on each call: serverless hosts may fill process.env after modules load. */
+function dbName(): string {
+  return process.env.MONGODB_DB || DEFAULT_DB
+}
 
 export function isMongoConfigured(): boolean {
   return Boolean(process.env.MONGODB_URI)
@@ -22,11 +27,20 @@ export async function getDb(): Promise<Db> {
   }
 
   if (!state.mongoClient) {
-    state.mongoClient = new MongoClient(uri, { serverSelectionTimeoutMS: 5000 }).connect()
+    const connecting = new MongoClient(uri, {
+      serverSelectionTimeoutMS: 10_000,
+      connectTimeoutMS: 10_000,
+      socketTimeoutMS: 60_000,
+    }).connect()
+    state.mongoClient = connecting
+    // A failed first connect must not poison later requests.
+    connecting.catch(() => {
+      if (state.mongoClient === connecting) state.mongoClient = undefined
+    })
   }
 
   const client = await state.mongoClient
-  const db = client.db(DB_NAME)
+  const db = client.db(dbName())
 
   if (!state.mongoIndexes) {
     state.mongoIndexes = createIndexes(db).catch((error) => {

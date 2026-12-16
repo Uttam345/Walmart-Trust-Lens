@@ -4,9 +4,20 @@ import { GoogleGenAI, type Content } from '@google/genai'
  * Stable Gemini models. See https://ai.google.dev/gemini-api/docs/models
  * `gemini-1.5-*` is retired; `gemini-2.5-*` is legacy-access only.
  * Both can be overridden per deployment without touching code.
+ *
+ * The names are read on each call: serverless hosts may fill process.env only
+ * after modules load.
  */
-export const CHAT_MODEL = process.env.GEMINI_CHAT_MODEL ?? 'gemini-3.8-flash'
-export const VISION_MODEL = process.env.GEMINI_VISION_MODEL ?? 'gemini-3.8-flash'
+const DEFAULT_MODEL = 'gemini-3.8-flash'
+const REQUEST_TIMEOUT_MS = 30_000
+
+export function chatModel(): string {
+  return process.env.GEMINI_CHAT_MODEL || DEFAULT_MODEL
+}
+
+export function visionModel(): string {
+  return process.env.GEMINI_VISION_MODEL || DEFAULT_MODEL
+}
 
 export interface ImageInput {
   /** Base64 image payload without the data-URL prefix. */
@@ -26,13 +37,19 @@ export function isGeminiConfigured(): boolean {
 
 // Created on first use so that builds and routes without a key never throw.
 let client: GoogleGenAI | null = null
+let clientKey = ''
 
 function getClient(): GoogleGenAI {
-  if (!client) {
-    if (!isGeminiConfigured()) {
-      throw new Error('GEMINI_API_KEY is not configured')
-    }
-    client = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY as string })
+  const apiKey = process.env.GEMINI_API_KEY
+  if (!isGeminiConfigured() || !apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured')
+  }
+  if (!client || clientKey !== apiKey) {
+    clientKey = apiKey
+    client = new GoogleGenAI({
+      apiKey,
+      httpOptions: { timeout: REQUEST_TIMEOUT_MS },
+    })
   }
   return client
 }
@@ -47,7 +64,7 @@ export async function analyzeImage(
   options: { json?: boolean } = {},
 ): Promise<string> {
   const response = await getClient().models.generateContent({
-    model: VISION_MODEL,
+    model: visionModel(),
     contents: [prompt, { inlineData: { data: image.data, mimeType: image.mimeType } }],
     config: {
       temperature: 0.2,
@@ -74,7 +91,7 @@ export async function sendChatMessage(params: {
   }))
 
   const chat = getClient().chats.create({
-    model: CHAT_MODEL,
+    model: chatModel(),
     history,
     config: {
       systemInstruction: params.systemInstruction,

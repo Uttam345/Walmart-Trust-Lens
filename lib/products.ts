@@ -11,13 +11,23 @@ export interface Product {
   category: string
   description: string
   productUrl?: string
-  source: 'walmart' | 'manual'
+  source: 'walmart' | 'manual' | 'barcode-service'
   updatedAt: Date
 }
 
 function toProduct(doc: WithId<Product>): Product {
-  const { _id, ...product } = doc
-  return product
+  return {
+    barcode: doc.barcode,
+    name: doc.name,
+    brand: doc.brand,
+    price: doc.price,
+    image: doc.image,
+    category: doc.category,
+    description: doc.description,
+    productUrl: doc.productUrl,
+    source: doc.source,
+    updatedAt: doc.updatedAt,
+  }
 }
 
 export async function findProductByBarcode(barcode: string): Promise<Product | null> {

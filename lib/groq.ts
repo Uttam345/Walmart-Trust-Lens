@@ -5,9 +5,14 @@
  */
 import type { ChatTurn } from './gemini'
 
-export const GROQ_MODEL = process.env.GROQ_MODEL ?? 'openai/gpt-oss-120b'
-
 const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions'
+const DEFAULT_MODEL = 'openai/gpt-oss-120b'
+const REQUEST_TIMEOUT_MS = 30_000
+
+/** Read on each call: serverless hosts may fill process.env after modules load. */
+export function groqModel(): string {
+  return process.env.GROQ_MODEL || DEFAULT_MODEL
+}
 
 // The example key in .env.example counts as "not set".
 function readApiKey(): string | undefined {
@@ -50,12 +55,13 @@ export async function sendGroqMessage(params: {
       Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
-      model: GROQ_MODEL,
+      model: groqModel(),
       messages,
       temperature: 0.3,
       max_tokens: 2048,
     }),
     cache: 'no-store',
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   })
 
   if (!response.ok) {

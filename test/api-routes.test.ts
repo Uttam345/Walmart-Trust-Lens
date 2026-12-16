@@ -2,8 +2,6 @@ import type { NextRequest } from 'next/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The routes need a session. It is mocked so the tests check the route, not cookies.
-type SessionUser = { id: string; email: string; createdAt: string }
-
 const auth = vi.hoisted(() => ({
   currentUser: vi.fn(
     async (): Promise<{ id: string; email: string; createdAt: string } | null> => ({
@@ -20,8 +18,8 @@ import { GET as health } from '@/app/api/health/route'
 import { POST as chat } from '@/app/api/chat/route'
 import { POST as realtimeScan } from '@/app/api/realtime-scan/route'
 
-// Both keys are cleared so the result does not depend on the developer's shell.
-const KEYS = ['GEMINI_API_KEY', 'GROQ_API_KEY']
+// All keys are cleared so the result does not depend on the developer's shell.
+const KEYS = ['GEMINI_API_KEY', 'GROQ_API_KEY', 'MONGODB_URI', 'WALMART_CONSUMER_ID', 'WALMART_PRIVATE_KEY']
 const saved: Record<string, string | undefined> = {}
 
 beforeEach(() => {
@@ -51,7 +49,7 @@ function post(body?: unknown): NextRequest {
 }
 
 describe('/api/health', () => {
-  it('returns 200 and reports a degraded state without a key', async () => {
+  it('returns 200 and reports a degraded state without keys', async () => {
     const response = await health()
 
     expect(response.status).toBe(200)
@@ -61,6 +59,22 @@ describe('/api/health', () => {
     expect(body.models.chat).toMatch(/^openai\//)
     expect(body.models.vision).toMatch(/^gemini-/)
     expect(body.providers.groq).toContain('GROQ_API_KEY')
+    expect(body.services.mongodb).toContain('MONGODB_URI')
+  })
+
+  it('reports healthy only when Gemini, Groq and MongoDB are set', async () => {
+    process.env.GEMINI_API_KEY = 'test-gemini'
+    process.env.GROQ_API_KEY = 'test-groq'
+    process.env.MONGODB_URI = 'mongodb://example.invalid/db'
+
+    const response = await health()
+    const body = await response.json()
+
+    expect(body.status).toBe('healthy')
+    expect(body.providers.gemini).toBe('configured')
+    expect(body.providers.groq).toBe('configured')
+    expect(body.services.mongodb).toBe('configured')
+    expect(body.services.walmart).toContain('WALMART_CONSUMER_ID')
   })
 })
 
@@ -109,6 +123,6 @@ describe('scanner routes', () => {
     process.env.GEMINI_API_KEY = 'test-key'
     const response = await realtimeScan(post({ imageData: 42 }))
 
-    expect(response.status).toBe(413)
+    expect(response.status).toBe(400)
   })
 })

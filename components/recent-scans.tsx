@@ -29,33 +29,45 @@ export function RecentScans() {
 
   useEffect(() => {
     let active = true
+    let requestId = 0
 
-    // The browser list changes at once after a scan; the account list is read once.
+    // The browser list changes at once after a scan. The account list is the source
+    // of truth when the server answers, so read it again after every scan too.
+    const loadAccountHistory = () => {
+      const current = ++requestId
+      fetch("/api/scans", { cache: "no-store" })
+        .then(async (response) => {
+          if (!response.ok) return
+          const data = await response.json()
+          if (!active || current !== requestId) return
+          if (Array.isArray(data.scans) && data.scans.length > 0) {
+            setScans(data.scans.map(fromAccount))
+            setIsAccountHistory(true)
+          }
+        })
+        .catch(() => {
+          // Keep the browser list.
+        })
+    }
+
     const showBrowserHistory = () => {
       if (active) setScans(loadScanHistory())
     }
 
+    const onHistoryChange = () => {
+      showBrowserHistory()
+      loadAccountHistory()
+    }
+
     showBrowserHistory()
+    loadAccountHistory()
 
-    fetch("/api/scans")
-      .then(async (response) => {
-        if (!response.ok) return
-        const data = await response.json()
-        if (active && Array.isArray(data.scans) && data.scans.length > 0) {
-          setScans(data.scans.map(fromAccount))
-          setIsAccountHistory(true)
-        }
-      })
-      .catch(() => {
-        // Keep the browser list.
-      })
-
-    window.addEventListener(SCAN_HISTORY_EVENT, showBrowserHistory)
-    window.addEventListener("storage", showBrowserHistory)
+    window.addEventListener(SCAN_HISTORY_EVENT, onHistoryChange)
+    window.addEventListener("storage", onHistoryChange)
     return () => {
       active = false
-      window.removeEventListener(SCAN_HISTORY_EVENT, showBrowserHistory)
-      window.removeEventListener("storage", showBrowserHistory)
+      window.removeEventListener(SCAN_HISTORY_EVENT, onHistoryChange)
+      window.removeEventListener("storage", onHistoryChange)
     }
   }, [])
 
@@ -67,7 +79,7 @@ export function RecentScans() {
       <CardHeader>
         <CardTitle className="flex items-center space-x-2">
           <Clock className="w-5 h-5" />
-          <span>Recent Scans</span>
+          <span>Recent scans</span>
         </CardTitle>
       </CardHeader>
       <CardContent>
@@ -78,7 +90,7 @@ export function RecentScans() {
           {scans.map((scan) => (
             <div key={scan.barcode} className="flex items-center space-x-3 p-3 rounded-lg hover:bg-gray-50">
               <div className="w-12 h-12 bg-gray-100 rounded-lg flex items-center justify-center shrink-0">
-                <Package className="w-6 h-6 text-gray-400" />
+                <Package className="w-6 h-6 text-gray-400" aria-hidden="true" />
               </div>
               <div className="flex-1 min-w-0">
                 <h4 className="font-medium text-gray-900 text-sm truncate">{scan.name}</h4>

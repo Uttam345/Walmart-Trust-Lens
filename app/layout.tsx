@@ -8,13 +8,38 @@ import "./globals.css"
 
 const inter = Inter({ subsets: ["latin"] })
 
+/** Public site URL from NEXT_PUBLIC_APP_URL, or localhost when it is missing or malformed. */
+function siteUrl(): URL {
+  try {
+    return new URL(process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000")
+  } catch {
+    return new URL("http://localhost:3000")
+  }
+}
+
 export const metadata: Metadata = {
+  metadataBase: siteUrl(),
+  applicationName: "Walmart TrustLens",
   title: {
     default: "Walmart TrustLens - Know before you buy",
     template: "%s - Walmart TrustLens",
   },
   description:
     "Scan a barcode for real product details, ask the shopping assistant a question and get simple eco tips.",
+  openGraph: {
+    type: "website",
+    url: "/",
+    siteName: "Walmart TrustLens",
+    title: "Walmart TrustLens - Know before you buy",
+    description:
+      "Scan a barcode for real product details, ask the shopping assistant a question and get simple eco tips.",
+  },
+  twitter: {
+    card: "summary",
+    title: "Walmart TrustLens - Know before you buy",
+    description:
+      "Scan a barcode for real product details, ask the shopping assistant a question and get simple eco tips.",
+  },
 }
 
 export default function RootLayout({

@@ -11,6 +11,8 @@ interface Message {
   content: string
   timestamp?: Date
   error?: boolean
+  /** Set when the reply is a canned message, not a live AI answer. */
+  note?: string
   id?: string
 }
 
@@ -99,11 +101,16 @@ export function AIChat({ context }: { context?: ChatContext }) {
     }
   }
 
+  const fallbackNote = (error?: string) =>
+    error === 'API key not configured'
+      ? 'Basic reply. No AI key is set on the server.'
+      : 'Basic reply. The AI service is not available right now.'
+
   const regenerateResponse = async (messageIndex: number) => {
     const messagesUpToRegenerate = messages.slice(0, messageIndex)
     const lastUserMessage = messagesUpToRegenerate.filter(m => m.type === "user").pop()
     
-    if (!lastUserMessage) return
+    if (!lastUserMessage || isLoading) return
 
     setMessages(messagesUpToRegenerate)
     setIsLoading(true)
@@ -122,23 +129,39 @@ export function AIChat({ context }: { context?: ChatContext }) {
 
       const data = await response.json()
 
-      if (data.success) {
+      if (data.success && typeof data.message === 'string' && data.message.trim()) {
         const botMessage: Message = {
           id: `msg-${Date.now()}`,
           type: "bot",
           content: data.message,
           timestamp: new Date(),
+          note: data.fallback ? fallbackNote(data.error) : undefined,
         }
         setMessages(prev => [...prev, botMessage])
       } else {
-        toast({
-          title: "Could not get an answer",
-          description: data.error ?? "Please try again in a moment.",
-          variant: "destructive",
-        })
+        setMessages(prev => [
+          ...prev,
+          {
+            id: `msg-${Date.now()}-error`,
+            type: "bot",
+            content: data.error ?? "Please try again in a moment.",
+            timestamp: new Date(),
+            error: true,
+          },
+        ])
       }
     } catch (error) {
       console.error('Regenerate error:', error)
+      setMessages(prev => [
+        ...prev,
+        {
+          id: `msg-${Date.now()}-error`,
+          type: "bot",
+          content: "I'm having trouble connecting right now. Please check your internet connection and try again.",
+          timestamp: new Date(),
+          error: true,
+        },
+      ])
     } finally {
       setIsLoading(false)
     }
@@ -172,22 +195,15 @@ export function AIChat({ context }: { context?: ChatContext }) {
 
       const data = await response.json()
 
-      if (data.success) {
+      if (data.success && typeof data.message === 'string' && data.message.trim()) {
         const botMessage: Message = {
           id: `msg-${Date.now()}-bot`,
           type: "bot",
           content: data.message,
           timestamp: new Date(),
+          note: data.fallback ? fallbackNote(data.error) : undefined,
         }
         setMessages(prev => [...prev, botMessage])
-        
-        // Only show fallback indicator if truly using fallback mode due to API issues
-        if (data.fallback && data.error?.includes('quota')) {
-          toast({
-            title: "High demand detected",
-            description: "Using basic mode due to high API usage. Full AI features will return shortly!",
-          })
-        }
       } else {
         // Error handling
         const errorMessage: Message = {
@@ -264,6 +280,11 @@ export function AIChat({ context }: { context?: ChatContext }) {
                 isError ? "text-red-800" : "text-gray-800"
               }`}>
                 <div className="whitespace-pre-wrap break-words">{message.content}</div>
+                {message.note && (
+                  <p className="mt-2 inline-block rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-800">
+                    {message.note}
+                  </p>
+                )}
               </div>
 
               {/* Message Actions - Only for bot messages */}
@@ -307,7 +328,7 @@ export function AIChat({ context }: { context?: ChatContext }) {
             <Sparkles className="w-4 h-4 md:w-5 md:h-5 text-white" />
           </div>
           <div>
-            <h2 className="font-semibold text-gray-900 text-sm md:text-base">AI Shopping Assistant</h2>
+            <h1 className="font-semibold text-gray-900 text-sm md:text-base">AI shopping assistant</h1>
             <p className="text-xs text-gray-500 hidden md:block">Ask about products, prices and labels</p>
           </div>
         </div>
@@ -336,13 +357,13 @@ export function AIChat({ context }: { context?: ChatContext }) {
       </div>
 
       {/* Messages */}
-      <div className="flex-1 overflow-y-auto">
+      <div className="flex-1 overflow-y-auto" role="log" aria-live="polite" aria-label="Chat messages">
         {messages.length === 0 && (
           <div className="flex flex-col items-center justify-center min-h-[50vh] px-4 text-center">
             <div className="w-16 h-16 md:w-20 md:h-20 rounded-full bg-gradient-to-br from-purple-500 to-blue-600 flex items-center justify-center mb-6">
               <Sparkles className="w-8 h-8 md:w-10 md:h-10 text-white" />
             </div>
-            <h3 className="text-lg md:text-xl font-semibold text-gray-900 mb-2">Welcome to AI Shopping Assistant</h3>
+            <h2 className="text-lg md:text-xl font-semibold text-gray-900 mb-2">Welcome to the shopping assistant</h2>
             <p className="text-gray-600 max-w-md mb-8">
               I can help you compare products, explain a label and plan a purchase. I do not see
               live prices or stock, so check the product page before you buy.
@@ -456,6 +477,7 @@ export function AIChat({ context }: { context?: ChatContext }) {
               onChange={(e) => setInput(e.target.value)}
               placeholder="Ask a question..."
               aria-label="Message the assistant"
+              maxLength={4000}
               onKeyDown={handleKeyPress}
               className="pr-12 py-3 text-base border-gray-300 rounded-xl resize-none focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-gray-50 focus:bg-white transition-colors"
               disabled={isLoading}

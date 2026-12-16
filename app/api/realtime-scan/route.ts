@@ -1,113 +1,58 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { analyzeImage, isGeminiConfigured, VISION_MODEL } from '@/lib/gemini'
+import { z } from 'zod'
+import { analyzeImage, isGeminiConfigured, visionModel } from '@/lib/gemini'
 import { clientIp, rateLimit } from '@/lib/rate-limit'
 import { currentUser } from '@/lib/auth'
 
 /** About 4 MB of JPEG once decoded. A camera frame is far smaller. */
 const MAX_IMAGE_CHARS = 6_000_000
 
-interface QuickScanResult {
-  detected: boolean
-  productName?: string
-  category?: string
-  confidence: number
-  isProduct: boolean
-  isBarcode: boolean
-  isText: boolean
-  suggestions?: string[]
-  action: 'scan_more' | 'capture' | 'adjust_angle' | 'move_closer' | 'add_light'
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
 }
 
-interface RealTimeEcoResult {
-  itemName: string
-  category: 'donate' | 'recycle' | 'waste' | 'reuse' | 'hazardous' | 'unknown'
-  condition: 'excellent' | 'good' | 'fair' | 'poor' | 'hazardous' | 'unclear'
-  confidence: number
-  quickAnalysis: string
-  sustainabilityScore: number // 0-100
-  carbonImpact: 'low' | 'medium' | 'high'
-  quickTips: string[]
-  actionRequired?: 'immediate' | 'plan' | 'research' | 'none'
-}
+// Missing or malformed fields get safe empty values. No score or confidence is invented.
+const quickScanSchema = z.object({
+  detected: z.boolean().catch(false),
+  productName: z.string().nullable().optional().catch(null),
+  category: z.string().nullable().optional().catch(null),
+  confidence: z.coerce.number().catch(0).transform((value) => clamp(value, 0, 100)),
+  isProduct: z.boolean().catch(false),
+  isBarcode: z.boolean().catch(false),
+  isText: z.boolean().catch(false),
+  suggestions: z.array(z.string()).catch([]),
+  action: z
+    .enum(['scan_more', 'capture', 'adjust_angle', 'move_closer', 'add_light'])
+    .catch('scan_more'),
+})
 
-export async function POST(request: NextRequest) {
-  // Only a signed-in user may spend the AI keys.
-  const user = await currentUser()
-  if (!user) {
-    return NextResponse.json({ success: false, error: 'Sign in to use the scanner' }, { status: 401 })
-  }
+const ecoScanSchema = z.object({
+  itemName: z.string().trim().min(1).catch('Item'),
+  category: z
+    .enum(['donate', 'recycle', 'waste', 'reuse', 'hazardous', 'unknown'])
+    .catch('unknown'),
+  condition: z
+    .enum(['excellent', 'good', 'fair', 'poor', 'hazardous', 'unclear'])
+    .catch('unclear'),
+  confidence: z.coerce.number().catch(0).transform((value) => clamp(value, 0, 1)),
+  quickAnalysis: z.string().trim().catch(''),
+  sustainabilityScore: z.coerce.number().catch(0).transform((value) => clamp(value, 0, 100)),
+  carbonImpact: z.enum(['low', 'medium', 'high', 'unknown']).catch('unknown'),
+  quickTips: z
+    .array(z.string().trim().min(1))
+    .catch([])
+    .transform((tips) => tips.slice(0, 3)),
+  actionRequired: z.enum(['immediate', 'plan', 'research', 'none']).optional().catch(undefined),
+})
 
-  try {
-    // Check if API key is configured
-    if (!isGeminiConfigured()) {
-      return NextResponse.json(
-        { success: false, error: 'GEMINI_API_KEY is not configured' },
-        { status: 503 }
-      )
-    }
+type QuickScanResult = z.infer<typeof quickScanSchema>
+type EcoScanResult = z.infer<typeof ecoScanSchema>
 
-    const body = await request.json()
-    const { imageData, mode = 'product', frameCount = 0 } = body
-    
-    if (!imageData) {
-      return NextResponse.json({
-        success: false,
-        error: 'No image data provided'
-      }, { status: 400 })
-    }
-
-    if (typeof imageData !== 'string' || imageData.length > MAX_IMAGE_CHARS) {
-      return NextResponse.json(
-        { success: false, error: 'Image is too large. Send a smaller photo.' },
-        { status: 413 },
-      )
-    }
-
-    // The camera sends several frames, so the limit is higher than for chat.
-    const limit = rateLimit(`scan:${user.id}:${clientIp(request)}`, { max: 30, windowMs: 60_000 })
-    if (!limit.ok) {
-      return NextResponse.json(
-        { success: false, error: 'Too many scans. Wait a minute and try again.' },
-        { status: 429, headers: { 'Retry-After': String(limit.retryAfterSeconds) } },
-      )
-    }
-
-    const base64Data = imageData.includes(',') ? imageData.split(',')[1] : imageData
-
-    // Handle different scan modes with enhanced error handling
-    if (mode === 'eco') {
-      try {
-        const ecoResult = await analyzeImageRealTimeEco(base64Data)
-
-        return NextResponse.json({
-          success: true,
-          result: ecoResult,
-          timestamp: new Date().toISOString(),
-          mode: 'eco',
-          frameCount
-        })
-      } catch (error) {
-        // Handle Gemini API rate limits specifically
-        if (error instanceof Error && error.message.includes('429')) {
-          return NextResponse.json({
-            success: false,
-            error: 'API rate limit exceeded. Using reduced scanning frequency.',
-            rateLimited: true
-          }, { status: 429 })
-        }
-        throw error
-      }
-    }
-    
-    // Create quick scan prompt for product mode
-    let prompt = ''
-    
-    if (mode === 'product') {
-      prompt = `Analyze this image quickly for product scanning. Respond in JSON format:
+const PRODUCT_PROMPT = `Analyze this image quickly for product scanning. Respond in JSON format:
 {
   "detected": boolean,
   "productName": "string or null",
-  "category": "string or null", 
+  "category": "string or null",
   "confidence": number (0-100),
   "isProduct": boolean,
   "isBarcode": boolean,
@@ -124,109 +69,8 @@ Focus on:
 - What should the user do next?
 
 Be quick and decisive. If unsure, suggest improvements.`
-    } else if (mode === 'eco') {
-      prompt = `Analyze this image quickly for eco/waste scanning. Respond in JSON format:
-{
-  "detected": boolean,
-  "productName": "string or null",
-  "category": "recyclable|waste|donate|reuse|hazardous|unknown",
-  "confidence": number (0-100),
-  "isProduct": boolean,
-  "isBarcode": false,
-  "isText": boolean,
-  "suggestions": ["array of scanning tips"],
-  "action": "scan_more|capture|adjust_angle|move_closer|add_light"
-}
 
-Focus on:
-- Is there a clear item visible for waste/recycling analysis?
-- What type of material is it?
-- Is the image clear enough to determine disposal method?
-- What should the user do next?`
-    }
-
-    const text = await analyzeImage(prompt, { data: base64Data, mimeType: 'image/jpeg' })
-
-    // Parse the JSON response
-    let scanResult: QuickScanResult
-    try {
-      const cleanText = text.replace(/```json\n?|\n?```/g, '').trim()
-      scanResult = JSON.parse(cleanText)
-    } catch (parseError) {
-      console.error('Failed to parse JSON response:', parseError)
-      
-      // Fallback response
-      scanResult = {
-        detected: false,
-        confidence: 0,
-        isProduct: false,
-        isBarcode: false,
-        isText: false,
-        suggestions: ["Try adjusting camera angle", "Ensure good lighting", "Move closer to object"],
-        action: 'scan_more'
-      }
-    }
-
-    return NextResponse.json({
-      success: true,
-      result: scanResult,
-      timestamp: new Date().toISOString(),
-      model: VISION_MODEL,
-      mode
-    })
-
-  } catch (error) {
-    console.error('Realtime scan error:', error)
-    
-    return NextResponse.json({
-      success: false,
-      error: 'Failed to analyze image',
-      result: {
-        detected: false,
-        confidence: 0,
-        isProduct: false,
-        isBarcode: false,
-        isText: false,
-        suggestions: ["Connection error - please try again"],
-        action: 'scan_more'
-      }
-    }, { status: 500 })
-  }
-}
-
-function analyzeImageHeuristically(base64Data: string): RealTimeEcoResult {
-  // Simple heuristic analysis based on image characteristics
-  const imageSize = base64Data.length
-  // Generate more intelligent fallback based on basic characteristics
-  const category: RealTimeEcoResult['category'] = 'unknown'
-  let sustainabilityScore = 60
-  let tips = ['Position item clearly in good lighting', 'Fill camera frame with the item', 'Try the detailed scanner']
-  
-  // Basic size-based heuristics
-  if (imageSize > 50000) { // Larger images might be clearer
-    sustainabilityScore = 70
-    tips = [
-      'Item appears clear - check for recycling symbols',
-      'Look for brand markings or material labels',
-      'Consider if item is still functional'
-    ]
-  }
-  
-  return {
-    itemName: 'Item Ready for Analysis',
-    category,
-    condition: 'unclear',
-    confidence: 0.75,
-    quickAnalysis: 'Smart eco-guidance available. Point camera at item and ensure good lighting.',
-    sustainabilityScore,
-    carbonImpact: 'medium',
-    quickTips: tips,
-    actionRequired: 'research'
-  }
-}
-
-async function analyzeImageRealTimeEco(base64Data: string): Promise<RealTimeEcoResult> {
-  const systemPrompt = `You are an eco-analysis AI. Analyze this image quickly.
+const ECO_PROMPT = `You are an eco-analysis AI. Analyze this image quickly.
 
 Identify the item and classify it:
 - "donate": Good condition items for reuse
@@ -240,7 +84,7 @@ Return JSON:
 {
   "itemName": "brief name",
   "category": "category",
-  "condition": "excellent|good|fair|poor|hazardous|unclear", 
+  "condition": "excellent|good|fair|poor|hazardous|unclear",
   "confidence": 0.0-1.0,
   "quickAnalysis": "1 sentence summary",
   "sustainabilityScore": 0-100,
@@ -249,124 +93,146 @@ Return JSON:
   "actionRequired": "immediate|plan|research|none"
 }`
 
+class ImageError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message)
+  }
+}
+
+/** Accepts a camera data URL (JPEG, PNG or WebP) or raw base64 of those types. */
+function readImage(value: unknown): { data: string; mimeType: string } {
+  if (value === undefined || value === null || value === '') {
+    throw new ImageError('No image data provided', 400)
+  }
+  if (typeof value !== 'string') {
+    throw new ImageError('Send the image as text', 400)
+  }
+  if (value.length > MAX_IMAGE_CHARS) {
+    throw new ImageError('Image is too large. Send a smaller photo.', 413)
+  }
+
+  let data = value
+  let mimeType = 'image/jpeg'
+
+  if (value.startsWith('data:')) {
+    const match = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(value)
+    if (!match) {
+      throw new ImageError('Send a JPEG, PNG or WebP image', 400)
+    }
+    mimeType = match[1] === 'image/jpg' ? 'image/jpeg' : match[1]
+    data = match[2]
+  }
+
+  if (data.length < 16 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
+    throw new ImageError('Send a valid image', 400)
+  }
+
+  return { data, mimeType }
+}
+
+/** Reads the model JSON. Returns null when the answer is not usable; no values are invented. */
+function parseJsonObject(text: string): Record<string, unknown> | null {
   try {
-    // Check if API key is configured
-    if (!isGeminiConfigured()) {
-      console.warn('GEMINI_API_KEY not configured, using heuristic analysis')
-      return analyzeImageHeuristically(base64Data)
+    const clean = text.replace(/```json\n?|\n?```/g, '').trim()
+    const value = JSON.parse(clean)
+    return value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null
+  } catch {
+    return null
+  }
+}
+
+export async function POST(request: NextRequest) {
+  // Only a signed-in user may spend the AI keys.
+  const user = await currentUser()
+  if (!user) {
+    return NextResponse.json({ success: false, error: 'Sign in to use the scanner' }, { status: 401 })
+  }
+
+  if (!isGeminiConfigured()) {
+    return NextResponse.json(
+      { success: false, error: 'Image analysis is not set up yet. Add GEMINI_API_KEY on the server.' },
+      { status: 503 },
+    )
+  }
+
+  // The camera sends several frames, so the limit is higher than for chat.
+  const limit = rateLimit(`scan:${user.id}:${clientIp(request)}`, { max: 30, windowMs: 60_000 })
+  if (!limit.ok) {
+    return NextResponse.json(
+      { success: false, error: 'Too many scans. Wait a minute and try again.' },
+      { status: 429, headers: { 'Retry-After': String(limit.retryAfterSeconds) } },
+    )
+  }
+
+  try {
+    const body = await request.json().catch(() => null)
+    if (!body || typeof body !== 'object') {
+      return NextResponse.json({ success: false, error: 'Send a JSON body with imageData' }, { status: 400 })
     }
 
-    const responseText = await analyzeImage(systemPrompt, { data: base64Data, mimeType: 'image/jpeg' })
+    const { imageData, mode = 'product' } = body as { imageData?: unknown; mode?: unknown }
+    if (mode !== 'product' && mode !== 'eco') {
+      return NextResponse.json({ success: false, error: 'Mode must be "product" or "eco"' }, { status: 400 })
+    }
 
-    // Parse JSON response
-    let parsedResult: RealTimeEcoResult
+    let image: { data: string; mimeType: string }
     try {
-      const cleanText = responseText.replace(/```json\n?|\n?```/g, '').trim()
-      parsedResult = JSON.parse(cleanText)
-      
-      // Ensure all required fields are present
-      parsedResult = {
-        itemName: parsedResult.itemName || 'Unknown Item',
-        category: parsedResult.category || 'unknown',
-        condition: parsedResult.condition || 'unclear',
-        confidence: Math.max(0, Math.min(1, parsedResult.confidence || 0.5)),
-        quickAnalysis: parsedResult.quickAnalysis || 'Item detected, analysis in progress...',
-        sustainabilityScore: Math.max(0, Math.min(100, parsedResult.sustainabilityScore || 50)),
-        carbonImpact: parsedResult.carbonImpact || 'medium',
-        quickTips: Array.isArray(parsedResult.quickTips) ? parsedResult.quickTips.slice(0, 3) : ['Consider sustainable disposal'],
-        actionRequired: parsedResult.actionRequired || 'research'
+      image = readImage(imageData)
+    } catch (error) {
+      if (error instanceof ImageError) {
+        return NextResponse.json({ success: false, error: error.message }, { status: error.status })
       }
-      
-    } catch (parseError) {
-      console.error('Failed to parse Gemini response:', parseError)
-      console.log('Raw response:', responseText)
-      
-      // Extract basic info from text response
-      parsedResult = parseTextResponseEco(responseText)
+      throw error
     }
 
-    return parsedResult
+    const text = await analyzeImage(mode === 'eco' ? ECO_PROMPT : PRODUCT_PROMPT, image)
+    const parsed = parseJsonObject(text)
 
+    if (!parsed) {
+      return NextResponse.json(
+        { success: false, error: 'The image could not be analyzed. Try again.' },
+        { status: 502 },
+      )
+    }
+
+    if (mode === 'eco') {
+      const result: EcoScanResult = ecoScanSchema.parse(parsed)
+      return NextResponse.json({
+        success: true,
+        result,
+        timestamp: new Date().toISOString(),
+        model: visionModel(),
+        mode,
+      })
+    }
+
+    const result: QuickScanResult = quickScanSchema.parse(parsed)
+    return NextResponse.json({
+      success: true,
+      result,
+      timestamp: new Date().toISOString(),
+      model: visionModel(),
+      mode,
+    })
   } catch (error) {
-    console.error('Gemini Real-time Eco Analysis Error:', error)
-    
-    // Enhanced fallback for different error types
-    if (error instanceof Error && (error.message.includes('quota') || error.message.includes('429'))) {
-      // Provide helpful analysis even when quota is exceeded
-      return {
-        itemName: 'Item Analysis Ready',
-        category: 'unknown',
-        condition: 'unclear',
-        confidence: 0.8,
-        quickAnalysis: 'Smart analysis available. Try uploading for detailed eco-guidance.',
-        sustainabilityScore: 75,
-        carbonImpact: 'medium',
-        quickTips: [
-          'Use the detailed scanner for full analysis',
-          'Check for visible recycling symbols',
-          'Consider the item\'s condition and usability'
-        ],
-        actionRequired: 'plan'
-      }
+    console.error('Realtime scan error:', error)
+
+    if (error instanceof Error && error.message.includes('429')) {
+      return NextResponse.json(
+        { success: false, error: 'The image service is busy. Wait a minute and try again.' },
+        { status: 429 },
+      )
     }
-    
-    return getFallbackEcoAnalysis()
-  }
-}
 
-function parseTextResponseEco(text: string): RealTimeEcoResult {
-  // Try to extract information from unstructured text response
-  const lowerText = text.toLowerCase()
-  
-  let category: RealTimeEcoResult['category'] = 'unknown'
-  if (lowerText.includes('recycle')) category = 'recycle'
-  else if (lowerText.includes('donate') || lowerText.includes('donation')) category = 'donate'
-  else if (lowerText.includes('reuse') || lowerText.includes('repurpose')) category = 'reuse'
-  else if (lowerText.includes('hazard') || lowerText.includes('toxic')) category = 'hazardous'
-  else if (lowerText.includes('trash') || lowerText.includes('waste')) category = 'waste'
-  
-  let condition: RealTimeEcoResult['condition'] = 'unclear'
-  if (lowerText.includes('excellent') || lowerText.includes('perfect')) condition = 'excellent'
-  else if (lowerText.includes('good') || lowerText.includes('fine')) condition = 'good'
-  else if (lowerText.includes('fair') || lowerText.includes('okay')) condition = 'fair'
-  else if (lowerText.includes('poor') || lowerText.includes('bad')) condition = 'poor'
-  else if (lowerText.includes('hazard') || lowerText.includes('dangerous')) condition = 'hazardous'
-  
-  return {
-    itemName: 'Detected Item',
-    category,
-    condition,
-    confidence: 0.6,
-    quickAnalysis: text.substring(0, 150) + '...',
-    sustainabilityScore: category === 'recycle' ? 70 : category === 'donate' ? 85 : 50,
-    carbonImpact: category === 'hazardous' ? 'high' : 'medium',
-    quickTips: ['Check item condition', 'Consider sustainable options', 'Research local facilities'],
-    actionRequired: 'research'
-  }
-}
-
-function getFallbackEcoAnalysis(): RealTimeEcoResult {
-  // Provide more helpful fallback analysis
-  const fallbackTips = [
-    'Check if item has recycling symbols',
-    'Consider if it can be donated',
-    'Look for hazardous material warnings',
-    'See if it can be repaired or repurposed',
-    'Research local disposal guidelines'
-  ]
-  
-  const randomTips = fallbackTips.sort(() => 0.5 - Math.random()).slice(0, 3)
-  
-  return {
-    itemName: 'Item Ready for Analysis',
-    category: 'unknown',
-    condition: 'unclear',
-    confidence: 0.7,
-    quickAnalysis: 'Item detected in frame. Position clearly for detailed analysis.',
-    sustainabilityScore: 60,
-    carbonImpact: 'medium',
-    quickTips: randomTips,
-    actionRequired: 'research'
+    return NextResponse.json(
+      { success: false, error: 'The image could not be analyzed. Try again.' },
+      { status: 502 },
+    )
   }
 }
 
@@ -374,12 +240,7 @@ export async function GET() {
   return NextResponse.json({
     status: 'Realtime Scanner API is running',
     timestamp: new Date().toISOString(),
-    model: VISION_MODEL,
+    model: visionModel(),
     modes: ['product', 'eco'],
-    capabilities: {
-      realTimeEcoAnalysis: true,
-      sustainabilityScoring: true,
-      carbonImpactAssessment: true
-    }
   })
 }
